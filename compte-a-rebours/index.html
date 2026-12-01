@@ -193,8 +193,10 @@
       .ornement {
         color: #e0607e;
         font-size: 1.1rem;
-        letter-spacing: 0.5em;
         margin: 0 0 -10px;
+        display: flex;
+        justify-content: center;
+        gap: 14px;
       }
 
       @media (prefers-reduced-motion: reduce) {
@@ -207,7 +209,7 @@
   <body>
     <div class="coeurs" id="coeurs" aria-hidden="true"></div>
     <main class="carte">
-      <p class="ornement" aria-hidden="true">♥ ♥ ♥</p>
+      <p class="ornement" aria-hidden="true"><svg viewBox="0 0 24 22" width="1em" height="1em" fill="currentColor"><path d="M12 21.6 10.3 20C4.4 14.7.5 11.2.5 6.9.5 3.4 3.2.7 6.7.7c2 0 3.9.9 5.3 2.4C13.4 1.6 15.3.7 17.3.7c3.5 0 6.2 2.7 6.2 6.2 0 4.3-3.9 7.8-9.8 13.1L12 21.6Z"/></svg><svg viewBox="0 0 24 22" width="1em" height="1em" fill="currentColor"><path d="M12 21.6 10.3 20C4.4 14.7.5 11.2.5 6.9.5 3.4 3.2.7 6.7.7c2 0 3.9.9 5.3 2.4C13.4 1.6 15.3.7 17.3.7c3.5 0 6.2 2.7 6.2 6.2 0 4.3-3.9 7.8-9.8 13.1L12 21.6Z"/></svg><svg viewBox="0 0 24 22" width="1em" height="1em" fill="currentColor"><path d="M12 21.6 10.3 20C4.4 14.7.5 11.2.5 6.9.5 3.4 3.2.7 6.7.7c2 0 3.9.9 5.3 2.4C13.4 1.6 15.3.7 17.3.7c3.5 0 6.2 2.7 6.2 6.2 0 4.3-3.9 7.8-9.8 13.1L12 21.6Z"/></svg></p>
       <h1 id="titre"></h1>
       <p class="message" id="message"></p>
 
@@ -288,12 +290,13 @@
         valeurs.s.textContent = deux(s % 60);
       }
 
+      const COEUR_SVG = '<svg viewBox="0 0 24 22" width="1em" height="1em" fill="currentColor"><path d="M12 21.6 10.3 20C4.4 14.7.5 11.2.5 6.9.5 3.4 3.2.7 6.7.7c2 0 3.9.9 5.3 2.4C13.4 1.6 15.3.7 17.3.7c3.5 0 6.2 2.7 6.2 6.2 0 4.3-3.9 7.8-9.8 13.1L12 21.6Z"/></svg>';
       const couleursCoeurs = ["#e0607e", "#f08aa3", "#d94a6a", "#f5b3c3", "#c9506f"];
       function coeur(fete, deja) {
         const zone = el("coeurs");
         const n = document.createElement("span");
         n.className = "coeur";
-        n.textContent = "♥";
+        n.innerHTML = COEUR_SVG;
         const taille = fete ? 16 + Math.random() * 26 : 10 + Math.random() * 18;
         const duree = fete ? 4 + Math.random() * 3 : 8 + Math.random() * 7;
         n.style.left = Math.random() * 100 + "%";
