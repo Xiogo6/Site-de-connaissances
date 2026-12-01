@@ -254,6 +254,18 @@
       const valeurs = {};
       document.querySelectorAll("[data-u]").forEach((n) => (valeurs[n.dataset.u] = n));
 
+      el("titre").textContent = CONFIG.titre;
+      el("libelle-bouton").textContent = CONFIG.libelleBouton;
+      el("echeance").textContent =
+        "Fin le " +
+        new Date(fin).toLocaleString("fr-FR", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+
       let termine = false;
       let minuteur = null;
 
