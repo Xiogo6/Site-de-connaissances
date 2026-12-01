@@ -188,6 +188,8 @@
       .carte {
         position: relative;
         z-index: 1;
+        /* Opaque : les photos passent derriere sans transparaitre. */
+        background: #f7f8f2;
       }
 
       .ornement {
@@ -199,6 +201,40 @@
         gap: 14px;
       }
 
+      /* Petites photos facon polaroid qui se baladent pendant l'attente. */
+      .photos {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 0;
+        transition: opacity 800ms ease;
+      }
+
+      .photos.fini {
+        opacity: 0;
+      }
+
+      .photo {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: var(--taille, 96px);
+        padding: 5px 5px 16px;
+        background: #fff;
+        border-radius: 4px;
+        box-shadow: 0 8px 20px rgba(40, 55, 55, 0.22);
+        will-change: transform;
+      }
+
+      .photo img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1;
+        object-fit: cover;
+        border-radius: 2px;
+      }
+
       @media (prefers-reduced-motion: reduce) {
         .coeur {
           display: none;
@@ -207,6 +243,7 @@
     </style>
   </head>
   <body>
+    <div class="photos" id="photos" aria-hidden="true"></div>
     <div class="coeurs" id="coeurs" aria-hidden="true"></div>
     <main class="carte">
       <p class="ornement" aria-hidden="true"><svg viewBox="0 0 24 22" width="1em" height="1em" fill="currentColor"><path d="M12 21.6 10.3 20C4.4 14.7.5 11.2.5 6.9.5 3.4 3.2.7 6.7.7c2 0 3.9.9 5.3 2.4C13.4 1.6 15.3.7 17.3.7c3.5 0 6.2 2.7 6.2 6.2 0 4.3-3.9 7.8-9.8 13.1L12 21.6Z"/></svg><svg viewBox="0 0 24 22" width="1em" height="1em" fill="currentColor"><path d="M12 21.6 10.3 20C4.4 14.7.5 11.2.5 6.9.5 3.4 3.2.7 6.7.7c2 0 3.9.9 5.3 2.4C13.4 1.6 15.3.7 17.3.7c3.5 0 6.2 2.7 6.2 6.2 0 4.3-3.9 7.8-9.8 13.1L12 21.6Z"/></svg><svg viewBox="0 0 24 22" width="1em" height="1em" fill="currentColor"><path d="M12 21.6 10.3 20C4.4 14.7.5 11.2.5 6.9.5 3.4 3.2.7 6.7.7c2 0 3.9.9 5.3 2.4C13.4 1.6 15.3.7 17.3.7c3.5 0 6.2 2.7 6.2 6.2 0 4.3-3.9 7.8-9.8 13.1L12 21.6Z"/></svg></p>
@@ -235,10 +272,10 @@
       // ---- A regler ----------------------------------------------------------
       const CONFIG = {
         // Heure de fin, heure de Paris (+01:00 en hiver, +02:00 en ete).
-        fin: "2026-12-01T22:00:00+01:00",
+        fin: "2026-12-01T23:00:00+01:00",
         titre: "Petit cadeau pour toi",
         // Affiche pendant le compte a rebours (les retours a la ligne comptent).
-        message: "Encore un peu de patience... 🥳",
+        message: "Encore un peu de patience... 🥳\nDésolé pour le contretemps, voici quelques photos pour te faire patienter.",
         // Remplace le message une fois l'heure passee.
         messageFin: "Joyeux anniversaire ! ❤️\nTon cadeau est prêt.",
         // Fichier place dans ce dossier (compte-a-rebours/).
@@ -246,6 +283,19 @@
         // Nom propose a l'enregistrement.
         nomTelechargement: "Cadeau.pdf",
         libelleBouton: "Ouvre moi",
+        // Photos qui se baladent pendant l'attente, placees dans compte-a-rebours/photos/.
+        photos: [
+          "photo-01.jpg",
+          "photo-02.jpg",
+          "photo-03.jpg",
+          "photo-04.jpg",
+          "photo-05.jpg",
+          "photo-06.jpg",
+          "photo-07.jpg",
+          "photo-08.jpg",
+          "photo-09.jpg",
+          "photo-10.jpg",
+        ],
       };
       // -------------------------------------------------------------------------
 
@@ -253,6 +303,72 @@
       const el = (id) => document.getElementById(id);
       const valeurs = {};
       document.querySelectorAll("[data-u]").forEach((n) => (valeurs[n.dataset.u] = n));
+
+      el("libelle-bouton").textContent = CONFIG.libelleBouton;
+
+      // ---- Photos qui se baladent --------------------------------------------
+      // Chaque photo glisse en ligne droite et rebondit sur les bords de l'ecran,
+      // en tanguant un peu. Elles passent derriere la carte.
+      const balades = [];
+      let animationPhotos = null;
+
+      function lancerPhotos() {
+        const zone = el("photos");
+        const petitEcran = window.innerWidth < 600;
+        CONFIG.photos.forEach((nom, i) => {
+          const cadre = document.createElement("div");
+          cadre.className = "photo";
+          const taille = (petitEcran ? 78 : 110) + Math.random() * (petitEcran ? 24 : 40);
+          cadre.style.setProperty("--taille", taille + "px");
+          const img = document.createElement("img");
+          img.src = "photos/" + encodeURIComponent(nom);
+          img.alt = "";
+          img.decoding = "async";
+          cadre.appendChild(img);
+          zone.appendChild(cadre);
+          const angle = Math.random() * Math.PI * 2;
+          const vitesse = 18 + Math.random() * 14; // pixels par seconde
+          balades.push({
+            el: cadre,
+            l: taille + 10,
+            h: taille + 21,
+            x: Math.random() * Math.max(1, window.innerWidth - taille),
+            y: Math.random() * Math.max(1, window.innerHeight - taille),
+            vx: Math.cos(angle) * vitesse,
+            vy: Math.sin(angle) * vitesse,
+            phase: Math.random() * Math.PI * 2,
+            amplitude: 4 + Math.random() * 6,
+          });
+        });
+        if (!balades.length) return;
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          deplacerPhotos(0, 0);
+          return;
+        }
+        let avant = performance.now();
+        const boucle = (maintenant) => {
+          const dt = Math.min(0.1, (maintenant - avant) / 1000);
+          avant = maintenant;
+          deplacerPhotos(dt, maintenant / 1000);
+          animationPhotos = requestAnimationFrame(boucle);
+        };
+        animationPhotos = requestAnimationFrame(boucle);
+      }
+
+      function deplacerPhotos(dt, t) {
+        const W = window.innerWidth;
+        const H = window.innerHeight;
+        for (const b of balades) {
+          b.x += b.vx * dt;
+          b.y += b.vy * dt;
+          if (b.x < 0) { b.x = 0; b.vx = Math.abs(b.vx); }
+          if (b.x > W - b.l) { b.x = Math.max(0, W - b.l); b.vx = -Math.abs(b.vx); }
+          if (b.y < 0) { b.y = 0; b.vy = Math.abs(b.vy); }
+          if (b.y > H - b.h) { b.y = Math.max(0, H - b.h); b.vy = -Math.abs(b.vy); }
+          const r = Math.sin(t * 0.6 + b.phase) * b.amplitude;
+          b.el.style.transform = `translate(${b.x.toFixed(1)}px, ${b.y.toFixed(1)}px) rotate(${r.toFixed(1)}deg)`;
+        }
+      }
 
       let termine = false;
       let minuteur = null;
@@ -272,6 +388,9 @@
         el("compteur").hidden = true;
         el("echeance").hidden = true;
         el("fin").hidden = false;
+        // Les photos s'effacent pour laisser la place au cadeau.
+        el("photos").classList.add("fini");
+        setTimeout(() => cancelAnimationFrame(animationPhotos), 900);
         // Une pluie de coeurs pour le grand moment.
         for (let i = 0; i < 30; i++) setTimeout(() => coeur(true), i * 80);
       }
@@ -316,6 +435,7 @@
       }, 1100);
 
       el("message").textContent = CONFIG.message;
+      if (Date.now() < fin) lancerPhotos();
       tic();
       if (!termine) {
         minuteur = setInterval(tic, 250);
