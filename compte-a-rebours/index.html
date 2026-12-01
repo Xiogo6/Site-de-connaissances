@@ -147,10 +147,67 @@
           transform: translateY(8px) scale(0.96);
         }
       }
+
+      /* Petits coeurs qui montent derriere la carte. */
+      .coeurs {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .coeur {
+        position: absolute;
+        bottom: -40px;
+        line-height: 1;
+        opacity: 0;
+        animation: monter linear forwards;
+      }
+
+      @keyframes monter {
+        0% {
+          transform: translateY(0) translateX(0) rotate(-10deg);
+          opacity: 0;
+        }
+        10% {
+          opacity: var(--o, 0.7);
+        }
+        50% {
+          transform: translateY(-55vh) translateX(var(--d, 20px)) rotate(10deg);
+        }
+        90% {
+          opacity: var(--o, 0.7);
+        }
+        100% {
+          transform: translateY(-115vh) translateX(0) rotate(-10deg);
+          opacity: 0;
+        }
+      }
+
+      .carte {
+        position: relative;
+        z-index: 1;
+      }
+
+      .ornement {
+        color: #e0607e;
+        font-size: 1.1rem;
+        letter-spacing: 0.5em;
+        margin: 0 0 -10px;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .coeur {
+          display: none;
+        }
+      }
     </style>
   </head>
   <body>
+    <div class="coeurs" id="coeurs" aria-hidden="true"></div>
     <main class="carte">
+      <p class="ornement" aria-hidden="true">♥ ♥ ♥</p>
       <h1 id="titre"></h1>
       <p class="message" id="message"></p>
 
@@ -177,16 +234,16 @@
       const CONFIG = {
         // Heure de fin, heure de Paris (+01:00 en hiver, +02:00 en ete).
         fin: "2026-12-02T18:00:00+01:00",
-        titre: "Une surprise arrive…",
+        titre: "Une surprise pour toi",
         // Affiche pendant le compte a rebours (les retours a la ligne comptent).
-        message: "Patience ! Le fichier se débloque à la fin du compte à rebours.",
+        message: "Encore un peu de patience…\nTon cadeau se débloque à la fin du compte à rebours.",
         // Remplace le message une fois l'heure passee.
-        messageFin: "C’est l’heure ! Le fichier est à toi.",
+        messageFin: "Joyeux anniversaire ! ❤️\nTon cadeau est prêt.",
         // Fichier place dans ce dossier (compte-a-rebours/).
-        fichier: "fichier-exemple.txt",
+        fichier: "cadeau.pdf",
         // Nom propose a l'enregistrement.
-        nomTelechargement: "surprise.txt",
-        libelleBouton: "Télécharger le fichier",
+        nomTelechargement: "Cadeau.pdf",
+        libelleBouton: "Ouvrir mon cadeau",
       };
       // -------------------------------------------------------------------------
 
@@ -225,6 +282,8 @@
         el("compteur").hidden = true;
         el("echeance").hidden = true;
         el("fin").hidden = false;
+        // Une pluie de coeurs pour le grand moment.
+        for (let i = 0; i < 30; i++) setTimeout(() => coeur(true), i * 80);
       }
 
       function tic() {
@@ -240,6 +299,30 @@
         valeurs.m.textContent = deux(Math.floor((s % 3600) / 60));
         valeurs.s.textContent = deux(s % 60);
       }
+
+      const couleursCoeurs = ["#e0607e", "#f08aa3", "#d94a6a", "#f5b3c3", "#c9506f"];
+      function coeur(fete, deja) {
+        const zone = el("coeurs");
+        const n = document.createElement("span");
+        n.className = "coeur";
+        n.textContent = "♥";
+        const taille = fete ? 16 + Math.random() * 26 : 10 + Math.random() * 18;
+        const duree = fete ? 4 + Math.random() * 3 : 8 + Math.random() * 7;
+        n.style.left = Math.random() * 100 + "%";
+        n.style.fontSize = taille + "px";
+        n.style.color = couleursCoeurs[Math.floor(Math.random() * couleursCoeurs.length)];
+        n.style.animationDuration = duree + "s";
+        n.style.setProperty("--d", (Math.random() * 60 - 30).toFixed(0) + "px");
+        n.style.setProperty("--o", fete ? "0.9" : (0.35 + Math.random() * 0.35).toFixed(2));
+        // Les premiers coeurs partent deja en route, pour remplir l'ecran des l'ouverture.
+        if (deja) n.style.animationDelay = -(Math.random() * duree * 0.8).toFixed(2) + "s";
+        zone.appendChild(n);
+        setTimeout(() => n.remove(), duree * 1000 + 200);
+      }
+      for (let i = 0; i < 10; i++) coeur(false, true);
+      setInterval(() => {
+        if (!document.hidden) coeur(false);
+      }, 1100);
 
       el("message").textContent = CONFIG.message;
       tic();
