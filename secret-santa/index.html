@@ -11,14 +11,11 @@
       ne la met pas dans son cache d'installation.
 
       Fonctionnement (voir supabase/migrations/20261209220000_add_secret_santa.sql) :
-        - sans ?g=..., la page propose de creer un groupe ; l'appareil qui le
-          cree devient l'organisateur (jeton garde dans localStorage) ;
-        - le lien ?g=CODE se partage aux amis, chacun s'inscrit avec son prenom
-          et recoit un jeton personnel, garde sur son telephone ;
-        - l'organisateur lance le tirage, fait cote serveur ;
+        - un seul groupe ("noel") ; chacun s'inscrit avec son prenom et recoit
+          un jeton personnel, garde sur son telephone ;
+        - une fois tout le monde inscrit, chacun appuie sur "Tirer" : le premier
+          appui fait le tirage de tout le groupe cote serveur ;
         - chacun ne peut lire QUE son propre resultat, avec son jeton.
-      Les jetons passent dans le fragment (#t=..., #a=...) des liens de
-      secours : le fragment n'est jamais envoye au serveur web.
     -->
     <style>
       :root {
@@ -284,40 +281,6 @@
         to { opacity: 1; transform: none; }
       }
 
-      .bloc {
-        margin-top: 18px;
-        padding: 14px;
-        border-radius: 16px;
-        background: #f7f8fa;
-        text-align: left;
-        font-size: 0.92rem;
-        color: var(--text-soft);
-        line-height: 1.45;
-      }
-      .bloc strong { color: var(--text); }
-      .lien {
-        display: flex;
-        gap: 8px;
-        margin-top: 8px;
-      }
-      .lien input {
-        flex: 1;
-        min-width: 0;
-        font: inherit;
-        font-size: 0.82rem;
-        padding: 9px 10px;
-        border-radius: 10px;
-        border: 1px solid #dfe4ea;
-        color: var(--text-soft);
-        background: #fff;
-      }
-      .lien button {
-        padding: 9px 12px;
-        font-size: 0.85rem;
-        border-radius: 10px;
-        box-shadow: none;
-      }
-
       .message {
         min-height: 1.3em;
         margin: 10px 0 0;
@@ -332,8 +295,6 @@
         height: 170px;
         margin: 10px auto 6px;
         position: relative;
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
         animation: secouer 2.2s ease-in-out infinite;
         border: 0;
         background: none;
@@ -438,15 +399,6 @@
         <h1 id="titre">Secret Santa</h1>
         <p class="sous-titre" id="sous-titre">Chargement…</p>
 
-        <!-- Creer un groupe -->
-        <div id="vue-creer" hidden>
-          <form id="form-creer">
-            <input type="text" id="nom-groupe" maxlength="80" placeholder="Nom du groupe (ex. Noël entre amis)" autocomplete="off" />
-            <button type="submit">Créer le Secret Santa</button>
-          </form>
-        </div>
-
-        <!-- Groupe -->
         <div id="vue-groupe" hidden>
           <div class="compteur" id="compteur">
             <strong id="nb-inscrits">0</strong><span id="nb-libelle">inscrit</span>
@@ -457,13 +409,9 @@
             <button type="submit" class="vert">🎄 Je m'inscris</button>
           </form>
 
-          <div id="deja-inscrit" hidden>
-            <p class="sous-titre" style="margin: 0">Tu es inscrit·e, <strong id="mon-prenom"></strong> 🎁<br />Reviens sur cette page après le tirage.</p>
-          </div>
-
-          <div id="revelation" hidden>
-            <p class="sous-titre" id="texte-cadeau">Touche le cadeau pour découvrir à qui tu offres</p>
-            <button type="button" class="cadeau" id="cadeau" aria-label="Ouvrir le cadeau">
+          <div id="zone-tirage" hidden>
+            <p class="sous-titre" id="texte-cadeau" style="margin: 0"></p>
+            <div class="cadeau" id="cadeau" aria-hidden="true">
               <svg viewBox="0 0 170 170">
                 <rect x="25" y="72" width="120" height="88" rx="8" fill="#c8102e" />
                 <rect x="78" y="72" width="14" height="88" fill="#f4c95d" />
@@ -473,7 +421,8 @@
                   <path d="M85 52 C60 20 40 40 60 50 Z M85 52 C110 20 130 40 110 50 Z" fill="#f4c95d" />
                 </g>
               </svg>
-            </button>
+            </div>
+            <button type="button" id="tirer" style="width: 100%">🎅 Tirer</button>
             <div id="resultat-bloc" hidden>
               <p class="sous-titre" style="margin: 0">Tu offres un cadeau à</p>
               <p class="resultat" id="resultat"></p>
@@ -481,37 +430,9 @@
             </div>
           </div>
 
-          <p class="sous-titre" id="tire-sans-moi" hidden>Le tirage a eu lieu. Ce téléphone n'était pas inscrit : ouvre la page depuis le téléphone avec lequel tu t'es inscrit·e, ou ton lien personnel.</p>
+          <p class="sous-titre" id="tire-sans-moi" hidden>Le tirage a eu lieu. Ce téléphone n'est pas inscrit : ouvre la page depuis le téléphone avec lequel tu t'es inscrit·e.</p>
 
           <ul class="liste" id="liste"></ul>
-
-          <div id="zone-orga" hidden>
-            <div class="bloc">
-              <strong>Tu es l'organisateur.</strong> Partage ce lien à tes amis pour qu'ils s'inscrivent :
-              <div class="lien">
-                <input type="text" id="lien-groupe" readonly />
-                <button type="button" class="vert" data-copier="lien-groupe">Copier</button>
-              </div>
-            </div>
-            <button type="button" id="lancer" style="margin-top: 16px; width: 100%">🎅 Lancer le tirage</button>
-            <p class="sous-titre" style="margin: 8px 0 0; font-size: 0.85rem">Personne, pas même toi, ne verra qui a tiré qui. Chacun ne verra que son propre résultat.</p>
-          </div>
-
-          <div class="bloc" id="lien-perso-bloc" hidden>
-            <strong>Ton lien personnel.</strong> Garde-le (dans tes notes par exemple) : il te permet de retrouver ton résultat depuis un autre téléphone. Ne le partage pas.
-            <div class="lien">
-              <input type="text" id="lien-perso" readonly />
-              <button type="button" class="vert" data-copier="lien-perso">Copier</button>
-            </div>
-          </div>
-
-          <div class="bloc" id="lien-orga-bloc" hidden>
-            <strong>Lien organisateur (secours).</strong> Permet de lancer le tirage depuis un autre appareil. Ne le partage pas.
-            <div class="lien">
-              <input type="text" id="lien-orga" readonly />
-              <button type="button" class="vert" data-copier="lien-orga">Copier</button>
-            </div>
-          </div>
         </div>
 
         <p class="message" id="message" role="status"></p>
@@ -522,38 +443,24 @@
       (function () {
         const SUPABASE_URL = "https://cmmlgojptwolqbriexse.supabase.co";
         const SUPABASE_KEY = "sb_publishable_zoF-bkuVgEm9e7cbFG8lwA_kxRIHoPk";
-        const STORAGE = "secret-santa";
+        // Groupe unique, cree par la migration 20261209220000_add_secret_santa.sql.
+        const CODE = "noel";
+        const STORAGE = "secret-santa-noel";
         const REFRESH_MS = 8000;
 
         const $ = (id) => document.getElementById(id);
-        const params = new URLSearchParams(location.search);
-        const code = (params.get("g") || "").trim();
 
-        // ---------- Stockage local ----------
-        function loadStore() {
-          try { return JSON.parse(localStorage.getItem(STORAGE)) || {}; } catch { return {}; }
+        // Jeton personnel de ce telephone (seul moyen de lire son resultat).
+        function getToken() {
+          try { return localStorage.getItem(STORAGE) || null; } catch { return null; }
         }
-        function saveStore(store) {
-          try { localStorage.setItem(STORAGE, JSON.stringify(store)); } catch {}
-        }
-        function getEntry() {
-          return loadStore()[code] || {};
-        }
-        function setEntry(patch) {
-          const store = loadStore();
-          store[code] = { ...(store[code] || {}), ...patch };
-          saveStore(store);
+        function setToken(token) {
+          try {
+            if (token) localStorage.setItem(STORAGE, token);
+            else localStorage.removeItem(STORAGE);
+          } catch {}
         }
 
-        // Liens de secours : jetons dans le fragment, repris puis effaces de la barre d'adresse.
-        if (code && location.hash.length > 1) {
-          const h = new URLSearchParams(location.hash.slice(1));
-          if (h.get("t")) setEntry({ token: h.get("t") });
-          if (h.get("a")) setEntry({ adminToken: h.get("a") });
-          history.replaceState(null, "", location.pathname + location.search);
-        }
-
-        // ---------- Supabase ----------
         async function rpc(name, body) {
           const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
             method: "POST",
@@ -569,25 +476,18 @@
           return data;
         }
 
-        function baseUrl() {
-          return location.origin + location.pathname;
-        }
-
         function say(text, ok) {
           const el = $("message");
           el.textContent = text || "";
           el.classList.toggle("ok", Boolean(ok));
         }
 
-        // ---------- Rendu ----------
         let lastCount = -1;
         let state = null;
-        let opened = false;
+        let revealed = false;
 
         function render(s) {
           state = s;
-          const entry = getEntry();
-          $("titre").textContent = s.name || "Secret Santa";
           $("vue-groupe").hidden = false;
 
           const n = s.participants.length;
@@ -602,92 +502,59 @@
           lastCount = n;
 
           const me = s.me;
-          if (entry.token && !me) {
-            // Jeton qui ne correspond plus a personne (retire par l'organisateur).
-            setEntry({ token: null, id: null });
-          }
+          if (getToken() && !me) setToken(null);
 
           $("sous-titre").textContent = s.drawn
             ? "Le tirage a eu lieu ! 🎉"
             : me
-              ? "En attente des autres inscriptions…"
+              ? `Tu es inscrit·e, ${me.name} 🎁`
               : "Inscris-toi pour participer au tirage";
 
           $("form-inscription").hidden = s.drawn || Boolean(me);
-          $("deja-inscrit").hidden = s.drawn || !me;
-          if (me) $("mon-prenom").textContent = me.name;
-          $("revelation").hidden = !(s.drawn && me && me.receiver);
           $("tire-sans-moi").hidden = !(s.drawn && !me);
-          $("resultat").textContent = (me && me.receiver) || "";
+          $("zone-tirage").hidden = !me;
 
-          // Liste des prenoms
+          if (me && !revealed) {
+            $("texte-cadeau").textContent = s.drawn
+              ? "Appuie sur Tirer pour découvrir à qui tu offres un cadeau"
+              : n < 3
+                ? "Il faut au moins 3 inscrits pour tirer"
+                : "Quand tout le monde est inscrit, appuie sur Tirer";
+            $("tirer").disabled = !s.drawn && n < 3;
+          }
+
           const liste = $("liste");
           liste.textContent = "";
           s.participants.forEach((p, i) => {
             const li = document.createElement("li");
             li.style.animationDelay = `${Math.min(i, 12) * 40}ms`;
-            if (me && p.id === me.id) li.classList.add("moi");
-            li.append(document.createTextNode((me && p.id === me.id ? "⭐ " : "🎄 ") + p.name));
-            if (!s.drawn && (s.isAdmin || (me && p.id === me.id))) {
+            const isMe = me && p.id === me.id;
+            if (isMe) li.classList.add("moi");
+            li.append(document.createTextNode((isMe ? "⭐ " : "🎄 ") + p.name));
+            if (isMe && !s.drawn) {
               const x = document.createElement("button");
               x.type = "button";
               x.textContent = "×";
-              x.title = "Retirer";
-              x.addEventListener("click", () => removeParticipant(p, me && p.id === me.id));
+              x.title = "Me désinscrire";
+              x.addEventListener("click", leave);
               li.append(x);
             }
             liste.append(li);
           });
+        }
 
-          $("zone-orga").hidden = !s.isAdmin || s.drawn;
-          $("lancer").disabled = n < 3;
-          $("lancer").textContent = n < 3 ? `🎅 Lancer le tirage (au moins 3 inscrits)` : "🎅 Lancer le tirage";
-          $("lien-groupe").value = `${baseUrl()}?g=${encodeURIComponent(code)}`;
-
-          const token = getEntry().token;
-          $("lien-perso-bloc").hidden = !(me && token);
-          if (token) $("lien-perso").value = `${baseUrl()}?g=${encodeURIComponent(code)}#t=${encodeURIComponent(token)}`;
-          const admin = getEntry().adminToken;
-          $("lien-orga-bloc").hidden = !(s.isAdmin && admin && !s.drawn);
-          if (admin) $("lien-orga").value = `${baseUrl()}?g=${encodeURIComponent(code)}#a=${encodeURIComponent(admin)}`;
+        async function load() {
+          render(await rpc("secret_santa_status", { p_code: CODE, p_token: getToken() }));
         }
 
         async function refresh() {
-          const entry = getEntry();
           try {
-            const s = await rpc("secret_santa_status", {
-              p_code: code,
-              p_token: entry.token || null,
-              p_admin_token: entry.adminToken || null,
-            });
-            render(s);
-            if (state && state.drawn) return; // plus rien ne bouge apres le tirage
+            await load();
           } catch (error) {
-            if (!state) {
-              $("sous-titre").textContent = /introuvable/i.test(error.message)
-                ? "Ce Secret Santa n'existe pas. Vérifie le lien."
-                : "Impossible de joindre le serveur. Réessaie dans un instant.";
-            }
+            if (!state) $("sous-titre").textContent = "Impossible de joindre le serveur. Réessaie dans un instant.";
           }
-          setTimeout(refresh, REFRESH_MS);
+          if (!(state && state.drawn)) setTimeout(refresh, REFRESH_MS);
         }
-
-        // ---------- Actions ----------
-        $("form-creer").addEventListener("submit", async (event) => {
-          event.preventDefault();
-          const button = event.submitter || event.target.querySelector("button");
-          button.disabled = true;
-          try {
-            const res = await rpc("secret_santa_create", { p_name: $("nom-groupe").value });
-            const store = loadStore();
-            store[res.code] = { adminToken: res.adminToken };
-            saveStore(store);
-            location.href = `${baseUrl()}?g=${encodeURIComponent(res.code)}`;
-          } catch (error) {
-            say(error.message);
-            button.disabled = false;
-          }
-        });
 
         $("form-inscription").addEventListener("submit", async (event) => {
           event.preventDefault();
@@ -698,13 +565,13 @@
           button.disabled = true;
           say("");
           try {
-            const res = await rpc("secret_santa_join", { p_code: code, p_name: name });
-            setEntry({ token: res.token, id: res.id });
+            const res = await rpc("secret_santa_join", { p_code: CODE, p_name: name });
+            setToken(res.token);
             input.value = "";
             input.blur();
             say(`Bienvenue ${res.name} ! 🎉`, true);
             burst(["❄️", "🎁", "⭐", "🎄", "🔔"], 36);
-            await refreshOnce();
+            await load();
           } catch (error) {
             say(error.message);
           } finally {
@@ -712,73 +579,43 @@
           }
         });
 
-        async function refreshOnce() {
-          const entry = getEntry();
-          const s = await rpc("secret_santa_status", {
-            p_code: code,
-            p_token: entry.token || null,
-            p_admin_token: entry.adminToken || null,
-          });
-          render(s);
-        }
-
-        async function removeParticipant(p, isMe) {
-          const question = isMe ? "Te désinscrire du Secret Santa ?" : `Retirer ${p.name} du Secret Santa ?`;
-          if (!confirm(question)) return;
-          const entry = getEntry();
+        async function leave() {
+          if (!confirm("Te désinscrire du Secret Santa ?")) return;
           try {
-            await rpc("secret_santa_remove", {
-              p_code: code,
-              p_participant_id: p.id,
-              p_admin_token: state.isAdmin ? entry.adminToken : null,
-              p_token: isMe ? entry.token : null,
-            });
-            if (isMe) setEntry({ token: null, id: null });
-            await refreshOnce();
+            await rpc("secret_santa_leave", { p_code: CODE, p_token: getToken() });
+            setToken(null);
+            say("");
+            await load();
           } catch (error) {
             say(error.message);
           }
         }
 
-        $("lancer").addEventListener("click", async () => {
-          const n = state ? state.participants.length : 0;
-          if (!confirm(`Lancer le tirage avec ${n} personnes ? Plus personne ne pourra s'inscrire ensuite.`)) return;
-          $("lancer").disabled = true;
+        $("tirer").addEventListener("click", async () => {
+          if (!state.drawn) {
+            const n = state.participants.length;
+            const ok = confirm(`Tout le monde est inscrit ? Le tirage se fait pour les ${n} inscrits et plus personne ne pourra s'inscrire ensuite.`);
+            if (!ok) return;
+          }
+          $("tirer").disabled = true;
+          say("");
           try {
-            await rpc("secret_santa_draw", { p_code: code, p_admin_token: getEntry().adminToken });
-            burst(["🎅", "🎁", "❄️", "⭐"], 50);
-            say("Tirage effectué ! Chacun peut maintenant ouvrir son cadeau 🎁", true);
-            await refreshOnce();
+            const res = await rpc("secret_santa_pick", { p_code: CODE, p_token: getToken() });
+            revealed = true;
+            $("tirer").hidden = true;
+            $("texte-cadeau").hidden = true;
+            $("resultat").textContent = res.receiver;
+            $("cadeau").classList.add("ouvert");
+            setTimeout(() => {
+              $("resultat-bloc").hidden = false;
+              burst(["🎉", "🎁", "⭐", "❄️", "🎅"], 60);
+            }, 450);
+            load().catch(() => {});
           } catch (error) {
             say(error.message);
-            $("lancer").disabled = false;
+            $("tirer").disabled = false;
+            load().catch(() => {});
           }
-        });
-
-        $("cadeau").addEventListener("click", () => {
-          if (opened) return;
-          opened = true;
-          $("cadeau").classList.add("ouvert");
-          $("texte-cadeau").hidden = true;
-          setTimeout(() => {
-            $("resultat-bloc").hidden = false;
-            burst(["🎉", "🎁", "⭐", "❄️", "❤️"], 60);
-          }, 450);
-        });
-
-        document.querySelectorAll("[data-copier]").forEach((button) => {
-          button.addEventListener("click", async () => {
-            const input = $(button.dataset.copier);
-            try {
-              await navigator.clipboard.writeText(input.value);
-            } catch {
-              input.select();
-              document.execCommand("copy");
-            }
-            const old = button.textContent;
-            button.textContent = "Copié ✓";
-            setTimeout(() => (button.textContent = old), 1500);
-          });
         });
 
         // ---------- Animations ----------
@@ -867,13 +704,7 @@
           frame();
         })();
 
-        // ---------- Demarrage ----------
-        if (!code) {
-          $("sous-titre").textContent = "Crée ton groupe, puis partage le lien à tes amis pour qu'ils s'inscrivent.";
-          $("vue-creer").hidden = false;
-        } else {
-          refresh();
-        }
+        refresh();
       })();
     </script>
   </body>
