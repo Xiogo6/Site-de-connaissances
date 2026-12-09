@@ -303,7 +303,12 @@
       }
       .cadeau svg { width: 100%; height: 100%; overflow: visible; }
       .cadeau .couvercle { transition: transform 0.8s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.8s; transform-origin: 50% 100%; transform-box: fill-box; }
-      .cadeau.ouvert { animation: none; cursor: default; }
+      .cadeau.ouvert { margin-top: -46px; margin-bottom: -6px; animation: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      .cadeau.ouvert svg { animation: respirer 1.8s ease-in-out infinite 1.6s; }
+      @keyframes respirer {
+        0%, 100% { transform: scale(1); }
+        50% { transform: scale(1.05); }
+      }
       .cadeau.ouvert .couvercle { transform: translate(40px, -90px) rotate(35deg); opacity: 0; }
       @keyframes secouer {
         0%, 70%, 100% { transform: rotate(0); }
@@ -316,13 +321,77 @@
         font-size: 2.3rem;
         font-weight: 800;
         color: var(--green);
-        margin: 4px 0 6px;
-        animation: surgir 0.8s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+        margin: 2px 0 0;
         word-break: break-word;
+        position: relative;
+        z-index: 2;
       }
-      @keyframes surgir {
-        from { opacity: 0; transform: translateY(30px) scale(0.4); }
-        to { opacity: 1; transform: none; }
+      /* Le prenom sort du cadeau : il part de l'interieur de la boite et monte. */
+      #resultat-haut:not([hidden]) .resultat { animation: sortir 1.1s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+      #resultat-haut:not([hidden]) > p:first-child { animation: fondu 0.6s ease 0.8s both; }
+      @keyframes sortir {
+        0% { opacity: 0; transform: translateY(150px) scale(0.15); }
+        25% { opacity: 1; }
+        100% { opacity: 1; transform: none; }
+      }
+      @keyframes fondu {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      #resultat-bas:not([hidden]) { animation: fondu 0.6s ease 1s both; }
+      .indice {
+        margin: 8px 0 0;
+        font-size: 0.88rem;
+        color: var(--red);
+        font-weight: 600;
+        animation: clignoter 1.6s ease-in-out infinite;
+      }
+      @keyframes clignoter {
+        50% { opacity: 0.45; }
+      }
+
+      .photo-fond {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: rgba(8, 14, 24, 0.82);
+        animation: fondu 0.3s ease both;
+      }
+      .polaroid {
+        margin: 0;
+        padding: 10px 10px 14px;
+        background: #fff;
+        border-radius: 6px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+        animation: polaroid 0.9s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+        max-width: 92vw;
+      }
+      .polaroid img {
+        display: block;
+        max-width: calc(92vw - 20px);
+        max-height: 68vh;
+        border-radius: 3px;
+      }
+      .polaroid figcaption {
+        margin-top: 10px;
+        text-align: center;
+        font-weight: 700;
+        color: var(--red);
+        font-size: 1.05rem;
+      }
+      @keyframes polaroid {
+        from { opacity: 0; transform: translateY(40vh) scale(0.2) rotate(-25deg); }
+        to { opacity: 1; transform: rotate(-3deg); }
+      }
+      .fermer {
+        margin: 16px 0 0;
+        color: rgba(255, 255, 255, 0.7);
+        font-size: 0.9rem;
       }
 
       .confetti {
@@ -402,6 +471,14 @@
       </svg>
     </div>
 
+    <div class="photo-fond" id="photo-fond" hidden>
+      <figure class="polaroid">
+        <img src="photo.jpg" alt="Photo de la bande" id="photo" />
+        <figcaption>Joyeux Noël la bande ! 🎄</figcaption>
+      </figure>
+      <p class="fermer">Touche pour fermer</p>
+    </div>
+
     <main>
       <section class="carte">
         <svg class="bonnet" viewBox="0 0 80 80" aria-hidden="true">
@@ -424,7 +501,11 @@
 
           <div id="zone-tirage" hidden>
             <p class="sous-titre" id="texte-cadeau" style="margin: 0"></p>
-            <div class="cadeau" id="cadeau" aria-hidden="true">
+            <div id="resultat-haut" hidden>
+              <p class="sous-titre" style="margin: 0">Tu offres un cadeau à</p>
+              <p class="resultat" id="resultat"></p>
+            </div>
+            <div class="cadeau" id="cadeau" aria-label="Cadeau">
               <svg viewBox="0 0 170 170">
                 <rect x="25" y="72" width="120" height="88" rx="8" fill="#c8102e" />
                 <rect x="78" y="72" width="14" height="88" fill="#f4c95d" />
@@ -435,12 +516,11 @@
                 </g>
               </svg>
             </div>
-            <button type="button" id="tirer" style="width: 100%">🎅 Tirer</button>
-            <div id="resultat-bloc" hidden>
-              <p class="sous-titre" style="margin: 0">Tu offres un cadeau à</p>
-              <p class="resultat" id="resultat"></p>
+            <div id="resultat-bas" hidden>
               <p class="sous-titre" style="margin: 0">Chut… c'est un secret 🤫</p>
+              <p class="indice">Touche le cadeau, il reste une surprise 📸</p>
             </div>
+            <button type="button" id="tirer" style="width: 100%">🎅 Tirer</button>
           </div>
 
           <p class="sous-titre" id="tire-sans-moi" hidden>Le tirage a eu lieu. Ce téléphone n'est pas inscrit : ouvre la page depuis le téléphone avec lequel tu t'es inscrit·e.</p>
@@ -604,6 +684,16 @@
           }
         }
 
+        // Une fois le prenom sorti, toucher le cadeau montre la photo.
+        $("cadeau").addEventListener("click", () => {
+          if (!revealed) return;
+          $("photo-fond").hidden = false;
+          burst(["🍷", "🎄", "🍺", "❤️", "🍾", "⭐"], 40);
+        });
+        $("photo-fond").addEventListener("click", () => {
+          $("photo-fond").hidden = true;
+        });
+
         $("tirer").addEventListener("click", async () => {
           if (!state.drawn) {
             const n = state.participants.length;
@@ -620,7 +710,8 @@
             $("resultat").textContent = res.receiver;
             $("cadeau").classList.add("ouvert");
             setTimeout(() => {
-              $("resultat-bloc").hidden = false;
+              $("resultat-haut").hidden = false;
+              $("resultat-bas").hidden = false;
               burst(["🎉", "🍷", "🎁", "🍺", "⭐", "🥂", "❄️", "🍻", "🎅"], 66);
             }, 450);
             load().catch(() => {});
