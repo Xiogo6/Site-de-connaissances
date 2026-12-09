@@ -337,6 +337,19 @@
         to { transform: translateY(110vh) rotate(720deg); }
       }
 
+      .boisson {
+        position: fixed;
+        z-index: 1;
+        pointer-events: none;
+        font-size: 26px;
+        opacity: 0.85;
+        animation: flotter ease-in-out infinite;
+      }
+      @keyframes flotter {
+        0%, 100% { transform: translateY(0) rotate(-10deg); }
+        50% { transform: translateY(-18px) rotate(10deg); }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         *, *::before, *::after { animation: none !important; transition: none !important; }
         .traineau { display: none; }
@@ -570,7 +583,7 @@
             input.value = "";
             input.blur();
             say(`Bienvenue ${res.name} ! 🎉`, true);
-            burst(["❄️", "🎁", "⭐", "🎄", "🔔"], 36);
+            burst(["❄️", "🎁", "🍷", "⭐", "🍺", "🍾", "🎄", "🔔"], 40);
             await load();
           } catch (error) {
             say(error.message);
@@ -608,7 +621,7 @@
             $("cadeau").classList.add("ouvert");
             setTimeout(() => {
               $("resultat-bloc").hidden = false;
-              burst(["🎉", "🎁", "⭐", "❄️", "🎅"], 60);
+              burst(["🎉", "🍷", "🎁", "🍺", "⭐", "🥂", "❄️", "🍻", "🎅"], 66);
             }, 450);
             load().catch(() => {});
           } catch (error) {
@@ -702,6 +715,25 @@
           resize();
           addEventListener("resize", resize);
           frame();
+        })();
+
+        // Petites bouteilles de vin et bieres qui flottent autour de la carte.
+        (function boissons() {
+          // Au-dessus et en dessous de la carte, pour ne pas etre caches par elle.
+          const places = [
+            ["🍷", "6%", "17%"], ["🍺", "84%", "15%"], ["🍾", "60%", "8%"],
+            ["🍺", "10%", "76%"], ["🍾", "34%", "86%"], ["🍷", "62%", "84%"], ["🍻", "80%", "74%"],
+          ];
+          places.forEach(([e, left, top], i) => {
+            const span = document.createElement("span");
+            span.className = "boisson";
+            span.textContent = e;
+            span.style.left = left;
+            span.style.top = top;
+            span.style.animationDuration = `${3 + (i % 3)}s`;
+            span.style.animationDelay = `${i * 0.4}s`;
+            document.body.append(span);
+          });
         })();
 
         refresh();
