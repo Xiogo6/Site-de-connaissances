@@ -281,6 +281,14 @@
         to { opacity: 1; transform: none; }
       }
 
+      .aide {
+        margin: -2px 0 2px;
+        font-size: 0.82rem;
+        color: var(--text-soft);
+      }
+      #ouvrir-connexion { margin-top: 8px; text-decoration: underline; }
+      #form-connexion { margin-top: 6px; }
+
       .message {
         min-height: 1.3em;
         margin: 10px 0 0;
@@ -496,7 +504,17 @@
 
           <form id="form-inscription" hidden>
             <input type="text" id="prenom" maxlength="40" placeholder="Ton prénom" autocomplete="given-name" autocapitalize="words" required />
+            <input type="text" id="code" class="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="Choisis un code à 4 chiffres" autocomplete="off" required />
+            <p class="aide">Retiens-le : il te permet de retrouver ta page depuis un autre navigateur.</p>
             <button type="submit" class="vert">🎄 Je m'inscris</button>
+          </form>
+
+          <button type="button" class="discret" id="ouvrir-connexion" hidden>Déjà inscrit·e ? Retrouve ta page</button>
+          <form id="form-connexion" hidden>
+            <input type="text" id="prenom-connexion" maxlength="40" placeholder="Ton prénom" autocomplete="given-name" autocapitalize="words" required />
+            <input type="text" id="code-connexion" class="code" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="Ton code à 4 chiffres" autocomplete="off" required />
+            <button type="submit" class="vert">🔑 Retrouver ma page</button>
+            <button type="button" class="discret" id="fermer-connexion">Annuler</button>
           </form>
 
           <div id="zone-tirage" hidden>
@@ -522,7 +540,7 @@
             <button type="button" id="tirer" style="width: 100%">🎅 Tirer</button>
           </div>
 
-          <p class="sous-titre" id="tire-sans-moi" hidden>Le tirage a eu lieu. Ce téléphone n'est pas inscrit : ouvre la page depuis le téléphone avec lequel tu t'es inscrit·e.</p>
+          <p class="sous-titre" id="tire-sans-moi" hidden>Le tirage a eu lieu. Retrouve ta page avec ton prénom et ton code.</p>
 
           <ul class="liste" id="liste"></ul>
         </div>
@@ -602,7 +620,10 @@
               ? `Tu es inscrit·e, ${me.name} 🎁`
               : "Inscris-toi pour participer au tirage";
 
-          $("form-inscription").hidden = s.drawn || Boolean(me);
+          const connexionOuverte = !$("form-connexion").hidden;
+          $("form-inscription").hidden = s.drawn || Boolean(me) || connexionOuverte;
+          $("ouvrir-connexion").hidden = Boolean(me) || connexionOuverte;
+          if (me) $("form-connexion").hidden = true;
           $("tire-sans-moi").hidden = !(s.drawn && !me);
           $("zone-tirage").hidden = !me;
 
@@ -653,16 +674,59 @@
           const input = $("prenom");
           const name = input.value.trim();
           if (!name) return;
+          const pin = $("code").value.trim();
+          if (!/^[0-9]{4}$/.test(pin)) {
+            say("Le code doit faire 4 chiffres");
+            return;
+          }
           const button = event.target.querySelector("button");
           button.disabled = true;
           say("");
           try {
-            const res = await rpc("secret_santa_join", { p_code: CODE, p_name: name });
+            const res = await rpc("secret_santa_join", { p_code: CODE, p_name: name, p_pin: pin });
             setToken(res.token);
             input.value = "";
+            $("code").value = "";
             input.blur();
             say(`Bienvenue ${res.name} ! 🎉`, true);
             burst(["❄️", "🎁", "🍷", "⭐", "🍺", "🍾", "🎄", "🔔"], 40);
+            await load();
+          } catch (error) {
+            say(error.message);
+          } finally {
+            button.disabled = false;
+          }
+        });
+
+        $("ouvrir-connexion").addEventListener("click", () => {
+          $("form-connexion").hidden = false;
+          say("");
+          if (state) render(state);
+          $("prenom-connexion").focus();
+        });
+        $("fermer-connexion").addEventListener("click", () => {
+          $("form-connexion").hidden = true;
+          say("");
+          if (state) render(state);
+        });
+        $("form-connexion").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const button = event.target.querySelector("button[type=submit]");
+          button.disabled = true;
+          say("");
+          try {
+            const res = await rpc("secret_santa_login", {
+              p_code: CODE,
+              p_name: $("prenom-connexion").value,
+              p_pin: $("code-connexion").value.trim(),
+            });
+            if (res.error) throw new Error(res.error);
+            setToken(res.token);
+            $("form-connexion").hidden = true;
+            $("prenom-connexion").value = "";
+            $("code-connexion").value = "";
+            document.activeElement.blur();
+            say(`Re-bonjour ${res.name} ! 🎄`, true);
             await load();
           } catch (error) {
             say(error.message);
