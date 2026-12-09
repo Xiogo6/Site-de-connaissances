@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#0d1b2a" />
+    <title>Secret Santa</title>
+    <!--
+      Page hors d'Atlas : rien ne la relie a la navigation, le service worker
+      ne la met pas dans son cache d'installation.
+
+      Fonctionnement (voir supabase/migrations/20261209220000_add_secret_santa.sql) :
+        - sans ?g=..., la page propose de creer un groupe ; l'appareil qui le
+          cree devient l'organisateur (jeton garde dans localStorage) ;
+        - le lien ?g=CODE se partage aux amis, chacun s'inscrit avec son prenom
+          et recoit un jeton personnel, garde sur son telephone ;
+        - l'organisateur lance le tirage, fait cote serveur ;
+        - chacun ne peut lire QUE son propre resultat, avec son jeton.
+      Les jetons passent dans le fragment (#t=..., #a=...) des liens de
+      secours : le fragment n'est jamais envoye au serveur web.
+    -->
+    <style>
+      :root {
+        --night: #0d1b2a;
+        --night-2: #1b263b;
+        --red: #c8102e;
+        --red-soft: #e24a5d;
+        --green: #1f7a4d;
+        --green-soft: #2fa36b;
+        --gold: #f4c95d;
+        --snow: #f8f9fb;
+        --card: rgba(255, 255, 255, 0.96);
+        --text: #1d2733;
+        --text-soft: #5b6878;
+        color-scheme: light;
+      }
+
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+
+      html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: var(--text);
+        background:
+          radial-gradient(circle at 20% 10%, rgba(80, 120, 190, 0.35), transparent 40%),
+          radial-gradient(circle at 85% 30%, rgba(200, 16, 46, 0.18), transparent 35%),
+          linear-gradient(180deg, var(--night) 0%, var(--night-2) 70%, #24344d 100%);
+        overflow-x: hidden;
+      }
+
+      /* ---------- Decor ---------- */
+      #neige {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 0;
+      }
+
+      .guirlande {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 46px;
+        z-index: 2;
+        pointer-events: none;
+      }
+      .guirlande svg { width: 100%; height: 100%; display: block; }
+      .ampoule { animation: briller 1.6s ease-in-out infinite; }
+      .ampoule:nth-child(3n) { animation-delay: 0.5s; }
+      .ampoule:nth-child(3n + 1) { animation-delay: 1.05s; }
+      @keyframes briller {
+        0%, 100% { opacity: 1; filter: drop-shadow(0 0 5px currentColor); }
+        50% { opacity: 0.35; filter: none; }
+      }
+
+      .traineau {
+        position: fixed;
+        top: 13%;
+        left: -260px;
+        width: 220px;
+        z-index: 1;
+        pointer-events: none;
+        animation: voler 22s linear infinite;
+        animation-delay: 3s;
+        opacity: 0.9;
+      }
+      @keyframes voler {
+        0% { transform: translate(0, 0) rotate(-4deg); }
+        25% { transform: translate(calc(30vw + 130px), -22px) rotate(2deg); }
+        50% { transform: translate(calc(60vw + 260px), 8px) rotate(-3deg); }
+        60%, 100% { transform: translate(calc(100vw + 520px), -30px) rotate(0deg); }
+      }
+
+      .sol {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 110px;
+        z-index: 1;
+        pointer-events: none;
+      }
+      .sol svg { width: 100%; height: 100%; display: block; }
+      .sapin-etoile { animation: etoile 2.4s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+      @keyframes etoile {
+        0%, 100% { transform: scale(1) rotate(0deg); }
+        50% { transform: scale(1.25) rotate(18deg); }
+      }
+
+      /* ---------- Carte ---------- */
+      main {
+        position: relative;
+        z-index: 3;
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: calc(60px + env(safe-area-inset-top)) 16px calc(120px + env(safe-area-inset-bottom));
+      }
+
+      .carte {
+        width: 100%;
+        max-width: 440px;
+        background: var(--card);
+        border-radius: 26px;
+        padding: 26px 22px 24px;
+        box-shadow: 0 30px 70px rgba(0, 0, 0, 0.35);
+        text-align: center;
+        position: relative;
+        animation: apparaitre 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+      }
+      .carte::before {
+        /* ruban rouge sur le haut de la carte */
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 50%;
+        width: 34px;
+        height: 100%;
+        transform: translateX(-50%);
+        background: linear-gradient(180deg, rgba(200, 16, 46, 0.08), rgba(200, 16, 46, 0) 30%);
+        pointer-events: none;
+        border-radius: 0 0 8px 8px;
+      }
+      @keyframes apparaitre {
+        from { opacity: 0; transform: translateY(24px) scale(0.96); }
+        to { opacity: 1; transform: none; }
+      }
+
+      .bonnet {
+        width: 74px;
+        height: 74px;
+        margin: -66px auto 6px;
+        display: block;
+        animation: balancer 3s ease-in-out infinite;
+        transform-origin: 50% 90%;
+      }
+      @keyframes balancer {
+        0%, 100% { transform: rotate(-6deg); }
+        50% { transform: rotate(6deg); }
+      }
+
+      h1 {
+        margin: 0 0 4px;
+        font-size: 1.85rem;
+        letter-spacing: -0.02em;
+        color: var(--red);
+      }
+      .sous-titre {
+        margin: 0 0 18px;
+        color: var(--text-soft);
+        font-size: 0.98rem;
+        line-height: 1.4;
+      }
+
+      .compteur {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 18px;
+        margin: 0 0 18px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #e9f6ef, #fdf1f3);
+        border: 1px solid rgba(31, 122, 77, 0.18);
+        font-weight: 600;
+        color: var(--green);
+      }
+      .compteur strong {
+        font-size: 1.6rem;
+        line-height: 1;
+        color: var(--red);
+        min-width: 1.2ch;
+        display: inline-block;
+      }
+      .compteur strong.bump { animation: bump 0.5s ease; }
+      @keyframes bump {
+        40% { transform: scale(1.5); }
+      }
+
+      form { display: grid; gap: 10px; margin: 0; }
+      input[type="text"] {
+        width: 100%;
+        font: inherit;
+        font-size: 1.1rem;
+        padding: 14px 16px;
+        border-radius: 14px;
+        border: 2px solid #dfe4ea;
+        background: #fff;
+        color: var(--text);
+        text-align: center;
+        outline: none;
+        transition: border-color 0.2s;
+      }
+      input[type="text"]:focus { border-color: var(--green-soft); }
+
+      button {
+        font: inherit;
+        cursor: pointer;
+        border: 0;
+        border-radius: 14px;
+        padding: 14px 18px;
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: #fff;
+        background: linear-gradient(135deg, var(--red), var(--red-soft));
+        box-shadow: 0 10px 22px rgba(200, 16, 46, 0.28);
+        transition: transform 0.12s, opacity 0.2s;
+      }
+      button:active { transform: scale(0.97); }
+      button:disabled { opacity: 0.55; cursor: default; }
+      button.vert {
+        background: linear-gradient(135deg, var(--green), var(--green-soft));
+        box-shadow: 0 10px 22px rgba(31, 122, 77, 0.28);
+      }
+      button.discret {
+        background: transparent;
+        color: var(--text-soft);
+        box-shadow: none;
+        font-weight: 600;
+        font-size: 0.92rem;
+        padding: 8px 10px;
+      }
+
+      .liste {
+        list-style: none;
+        margin: 18px 0 0;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 8px;
+      }
+      .liste li {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: #f2f4f7;
+        font-size: 0.95rem;
+        animation: arriver 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+      }
+      .liste li.moi { background: #e3f4ea; color: var(--green); font-weight: 700; }
+      .liste li button {
+        padding: 0 4px;
+        font-size: 1rem;
+        line-height: 1;
+        background: none;
+        box-shadow: none;
+        color: #9aa5b1;
+      }
+      @keyframes arriver {
+        from { opacity: 0; transform: scale(0.5) translateY(8px); }
+        to { opacity: 1; transform: none; }
+      }
+
+      .bloc {
+        margin-top: 18px;
+        padding: 14px;
+        border-radius: 16px;
+        background: #f7f8fa;
+        text-align: left;
+        font-size: 0.92rem;
+        color: var(--text-soft);
+        line-height: 1.45;
+      }
+      .bloc strong { color: var(--text); }
+      .lien {
+        display: flex;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .lien input {
+        flex: 1;
+        min-width: 0;
+        font: inherit;
+        font-size: 0.82rem;
+        padding: 9px 10px;
+        border-radius: 10px;
+        border: 1px solid #dfe4ea;
+        color: var(--text-soft);
+        background: #fff;
+      }
+      .lien button {
+        padding: 9px 12px;
+        font-size: 0.85rem;
+        border-radius: 10px;
+        box-shadow: none;
+      }
+
+      .message {
+        min-height: 1.3em;
+        margin: 10px 0 0;
+        font-size: 0.92rem;
+        color: var(--red);
+      }
+      .message.ok { color: var(--green); }
+
+      /* ---------- Revelation ---------- */
+      .cadeau {
+        width: 170px;
+        height: 170px;
+        margin: 10px auto 6px;
+        position: relative;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        animation: secouer 2.2s ease-in-out infinite;
+        border: 0;
+        background: none;
+        padding: 0;
+        box-shadow: none;
+      }
+      .cadeau svg { width: 100%; height: 100%; overflow: visible; }
+      .cadeau .couvercle { transition: transform 0.8s cubic-bezier(0.3, 1.4, 0.5, 1), opacity 0.8s; transform-origin: 50% 100%; transform-box: fill-box; }
+      .cadeau.ouvert { animation: none; cursor: default; }
+      .cadeau.ouvert .couvercle { transform: translate(40px, -90px) rotate(35deg); opacity: 0; }
+      @keyframes secouer {
+        0%, 70%, 100% { transform: rotate(0); }
+        75% { transform: rotate(-7deg); }
+        80% { transform: rotate(7deg); }
+        85% { transform: rotate(-5deg); }
+        90% { transform: rotate(4deg); }
+      }
+      .resultat {
+        font-size: 2.3rem;
+        font-weight: 800;
+        color: var(--green);
+        margin: 4px 0 6px;
+        animation: surgir 0.8s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+        word-break: break-word;
+      }
+      @keyframes surgir {
+        from { opacity: 0; transform: translateY(30px) scale(0.4); }
+        to { opacity: 1; transform: none; }
+      }
+
+      .confetti {
+        position: fixed;
+        top: -20px;
+        z-index: 10;
+        pointer-events: none;
+        font-size: 22px;
+        animation: tomber linear forwards;
+      }
+      @keyframes tomber {
+        to { transform: translateY(110vh) rotate(720deg); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; }
+        .traineau { display: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="neige" aria-hidden="true"></canvas>
+
+    <div class="guirlande" aria-hidden="true">
+      <svg viewBox="0 0 400 46" preserveAspectRatio="none" id="guirlande-svg"></svg>
+    </div>
+
+    <svg class="traineau" viewBox="0 0 220 70" aria-hidden="true">
+      <!-- deux rennes et un traineau, en silhouettes -->
+      <g fill="#f4c95d" opacity="0.85">
+        <path d="M150 40 q6 -10 18 -10 h18 q6 0 8 -6 l4 -10 l3 2 l-3 10 l6 -8 l3 2 l-7 12 q-2 6 -8 8 l-2 16 h-4 l1 -14 h-14 l-3 14 h-4 l1 -14 q-10 -2 -18 -2 z" />
+        <path d="M100 42 q6 -10 18 -10 h18 q6 0 8 -6 l4 -10 l3 2 l-3 10 l6 -8 l3 2 l-7 12 q-2 6 -8 8 l-2 16 h-4 l1 -14 h-14 l-3 14 h-4 l1 -14 q-10 -2 -18 -2 z" />
+        <path d="M10 34 h58 q6 0 8 6 l4 12 q2 6 -4 6 h-62 q-10 0 -12 -10 z M4 62 h80 q6 0 8 -4 l2 2 q-3 6 -10 6 h-80 z" />
+        <circle cx="34" cy="26" r="10" fill="#c8102e" />
+        <path d="M26 20 l10 -14 l8 12 z" fill="#c8102e" />
+        <path d="M68 44 L100 46 M118 44 L150 46" stroke="#f4c95d" stroke-width="1.5" fill="none" />
+      </g>
+    </svg>
+
+    <div class="sol" aria-hidden="true">
+      <svg viewBox="0 0 400 110" preserveAspectRatio="xMidYMax slice">
+        <path d="M0 70 Q100 50 200 68 T400 62 V110 H0 Z" fill="#eef2f7" />
+        <g transform="translate(40 22)">
+          <polygon points="22,0 44,34 32,34 50,62 -6,62 12,34 0,34" fill="#1f7a4d" />
+          <rect x="18" y="62" width="8" height="10" fill="#6b4226" />
+          <circle cx="14" cy="44" r="3" fill="#c8102e" />
+          <circle cx="32" cy="52" r="3" fill="#f4c95d" />
+          <circle cx="26" cy="24" r="2.5" fill="#f4c95d" />
+          <polygon class="sapin-etoile" points="22,-9 24.5,-3 31,-3 26,1 28,7 22,3.5 16,7 18,1 13,-3 19.5,-3" fill="#f4c95d" />
+        </g>
+        <g transform="translate(330 30) scale(0.8)">
+          <polygon points="22,0 44,34 32,34 50,62 -6,62 12,34 0,34" fill="#2fa36b" />
+          <rect x="18" y="62" width="8" height="10" fill="#6b4226" />
+          <circle cx="30" cy="44" r="3" fill="#c8102e" />
+          <circle cx="12" cy="54" r="3" fill="#f4c95d" />
+          <polygon class="sapin-etoile" points="22,-9 24.5,-3 31,-3 26,1 28,7 22,3.5 16,7 18,1 13,-3 19.5,-3" fill="#f4c95d" />
+        </g>
+        <g transform="translate(250 66)">
+          <rect width="22" height="18" rx="2" fill="#c8102e" />
+          <rect x="9" width="4" height="18" fill="#f4c95d" />
+          <rect x="30" y="4" width="16" height="14" rx="2" fill="#2f6fdb" />
+          <rect x="36" y="4" width="4" height="14" fill="#f8f9fb" />
+        </g>
+      </svg>
+    </div>
+
+    <main>
+      <section class="carte">
+        <svg class="bonnet" viewBox="0 0 80 80" aria-hidden="true">
+          <path d="M14 58 Q20 18 48 14 Q66 12 70 34 Q60 26 52 30 Q40 36 38 58 Z" fill="#c8102e" />
+          <circle cx="70" cy="36" r="7" fill="#fff" />
+          <rect x="8" y="54" width="40" height="13" rx="6.5" fill="#fff" />
+        </svg>
+        <h1 id="titre">Secret Santa</h1>
+        <p class="sous-titre" id="sous-titre">Chargement…</p>
+
+        <!-- Creer un groupe -->
+        <div id="vue-creer" hidden>
+          <form id="form-creer">
+            <input type="text" id="nom-groupe" maxlength="80" placeholder="Nom du groupe (ex. Noël entre amis)" autocomplete="off" />
+            <button type="submit">Créer le Secret Santa</button>
+          </form>
+        </div>
+
+        <!-- Groupe -->
+        <div id="vue-groupe" hidden>
+          <div class="compteur" id="compteur">
+            <strong id="nb-inscrits">0</strong><span id="nb-libelle">inscrit</span>
+          </div>
+
+          <form id="form-inscription" hidden>
+            <input type="text" id="prenom" maxlength="40" placeholder="Ton prénom" autocomplete="given-name" autocapitalize="words" required />
+            <button type="submit" class="vert">🎄 Je m'inscris</button>
+          </form>
+
+          <div id="deja-inscrit" hidden>
+            <p class="sous-titre" style="margin: 0">Tu es inscrit·e, <strong id="mon-prenom"></strong> 🎁<br />Reviens sur cette page après le tirage.</p>
+          </div>
+
+          <div id="revelation" hidden>
+            <p class="sous-titre" id="texte-cadeau">Touche le cadeau pour découvrir à qui tu offres</p>
+            <button type="button" class="cadeau" id="cadeau" aria-label="Ouvrir le cadeau">
+              <svg viewBox="0 0 170 170">
+                <rect x="25" y="72" width="120" height="88" rx="8" fill="#c8102e" />
+                <rect x="78" y="72" width="14" height="88" fill="#f4c95d" />
+                <g class="couvercle">
+                  <rect x="17" y="52" width="136" height="26" rx="6" fill="#e24a5d" />
+                  <rect x="78" y="52" width="14" height="26" fill="#f4c95d" />
+                  <path d="M85 52 C60 20 40 40 60 50 Z M85 52 C110 20 130 40 110 50 Z" fill="#f4c95d" />
+                </g>
+              </svg>
+            </button>
+            <div id="resultat-bloc" hidden>
+              <p class="sous-titre" style="margin: 0">Tu offres un cadeau à</p>
+              <p class="resultat" id="resultat"></p>
+              <p class="sous-titre" style="margin: 0">Chut… c'est un secret 🤫</p>
+            </div>
+          </div>
+
+          <p class="sous-titre" id="tire-sans-moi" hidden>Le tirage a eu lieu. Ce téléphone n'était pas inscrit : ouvre la page depuis le téléphone avec lequel tu t'es inscrit·e, ou ton lien personnel.</p>
+
+          <ul class="liste" id="liste"></ul>
+
+          <div id="zone-orga" hidden>
+            <div class="bloc">
+              <strong>Tu es l'organisateur.</strong> Partage ce lien à tes amis pour qu'ils s'inscrivent :
+              <div class="lien">
+                <input type="text" id="lien-groupe" readonly />
+                <button type="button" class="vert" data-copier="lien-groupe">Copier</button>
+              </div>
+            </div>
+            <button type="button" id="lancer" style="margin-top: 16px; width: 100%">🎅 Lancer le tirage</button>
+            <p class="sous-titre" style="margin: 8px 0 0; font-size: 0.85rem">Personne, pas même toi, ne verra qui a tiré qui. Chacun ne verra que son propre résultat.</p>
+          </div>
+
+          <div class="bloc" id="lien-perso-bloc" hidden>
+            <strong>Ton lien personnel.</strong> Garde-le (dans tes notes par exemple) : il te permet de retrouver ton résultat depuis un autre téléphone. Ne le partage pas.
+            <div class="lien">
+              <input type="text" id="lien-perso" readonly />
+              <button type="button" class="vert" data-copier="lien-perso">Copier</button>
+            </div>
+          </div>
+
+          <div class="bloc" id="lien-orga-bloc" hidden>
+            <strong>Lien organisateur (secours).</strong> Permet de lancer le tirage depuis un autre appareil. Ne le partage pas.
+            <div class="lien">
+              <input type="text" id="lien-orga" readonly />
+              <button type="button" class="vert" data-copier="lien-orga">Copier</button>
+            </div>
+          </div>
+        </div>
+
+        <p class="message" id="message" role="status"></p>
+      </section>
+    </main>
+
+    <script>
+      (function () {
+        const SUPABASE_URL = "https://cmmlgojptwolqbriexse.supabase.co";
+        const SUPABASE_KEY = "sb_publishable_zoF-bkuVgEm9e7cbFG8lwA_kxRIHoPk";
+        const STORAGE = "secret-santa";
+        const REFRESH_MS = 8000;
+
+        const $ = (id) => document.getElementById(id);
+        const params = new URLSearchParams(location.search);
+        const code = (params.get("g") || "").trim();
+
+        // ---------- Stockage local ----------
+        function loadStore() {
+          try { return JSON.parse(localStorage.getItem(STORAGE)) || {}; } catch { return {}; }
+        }
+        function saveStore(store) {
+          try { localStorage.setItem(STORAGE, JSON.stringify(store)); } catch {}
+        }
+        function getEntry() {
+          return loadStore()[code] || {};
+        }
+        function setEntry(patch) {
+          const store = loadStore();
+          store[code] = { ...(store[code] || {}), ...patch };
+          saveStore(store);
+        }
+
+        // Liens de secours : jetons dans le fragment, repris puis effaces de la barre d'adresse.
+        if (code && location.hash.length > 1) {
+          const h = new URLSearchParams(location.hash.slice(1));
+          if (h.get("t")) setEntry({ token: h.get("t") });
+          if (h.get("a")) setEntry({ adminToken: h.get("a") });
+          history.replaceState(null, "", location.pathname + location.search);
+        }
+
+        // ---------- Supabase ----------
+        async function rpc(name, body) {
+          const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY },
+            body: JSON.stringify(body),
+          });
+          const text = await response.text();
+          let data = null;
+          try { data = text ? JSON.parse(text) : null; } catch {}
+          if (!response.ok) {
+            throw new Error((data && data.message) || `Erreur ${response.status}`);
+          }
+          return data;
+        }
+
+        function baseUrl() {
+          return location.origin + location.pathname;
+        }
+
+        function say(text, ok) {
+          const el = $("message");
+          el.textContent = text || "";
+          el.classList.toggle("ok", Boolean(ok));
+        }
+
+        // ---------- Rendu ----------
+        let lastCount = -1;
+        let state = null;
+        let opened = false;
+
+        function render(s) {
+          state = s;
+          const entry = getEntry();
+          $("titre").textContent = s.name || "Secret Santa";
+          $("vue-groupe").hidden = false;
+
+          const n = s.participants.length;
+          const nb = $("nb-inscrits");
+          nb.textContent = n;
+          $("nb-libelle").textContent = n > 1 ? "inscrits" : "inscrit";
+          if (lastCount !== -1 && n !== lastCount) {
+            nb.classList.remove("bump");
+            void nb.offsetWidth;
+            nb.classList.add("bump");
+          }
+          lastCount = n;
+
+          const me = s.me;
+          if (entry.token && !me) {
+            // Jeton qui ne correspond plus a personne (retire par l'organisateur).
+            setEntry({ token: null, id: null });
+          }
+
+          $("sous-titre").textContent = s.drawn
+            ? "Le tirage a eu lieu ! 🎉"
+            : me
+              ? "En attente des autres inscriptions…"
+              : "Inscris-toi pour participer au tirage";
+
+          $("form-inscription").hidden = s.drawn || Boolean(me);
+          $("deja-inscrit").hidden = s.drawn || !me;
+          if (me) $("mon-prenom").textContent = me.name;
+          $("revelation").hidden = !(s.drawn && me && me.receiver);
+          $("tire-sans-moi").hidden = !(s.drawn && !me);
+          $("resultat").textContent = (me && me.receiver) || "";
+
+          // Liste des prenoms
+          const liste = $("liste");
+          liste.textContent = "";
+          s.participants.forEach((p, i) => {
+            const li = document.createElement("li");
+            li.style.animationDelay = `${Math.min(i, 12) * 40}ms`;
+            if (me && p.id === me.id) li.classList.add("moi");
+            li.append(document.createTextNode((me && p.id === me.id ? "⭐ " : "🎄 ") + p.name));
+            if (!s.drawn && (s.isAdmin || (me && p.id === me.id))) {
+              const x = document.createElement("button");
+              x.type = "button";
+              x.textContent = "×";
+              x.title = "Retirer";
+              x.addEventListener("click", () => removeParticipant(p, me && p.id === me.id));
+              li.append(x);
+            }
+            liste.append(li);
+          });
+
+          $("zone-orga").hidden = !s.isAdmin || s.drawn;
+          $("lancer").disabled = n < 3;
+          $("lancer").textContent = n < 3 ? `🎅 Lancer le tirage (au moins 3 inscrits)` : "🎅 Lancer le tirage";
+          $("lien-groupe").value = `${baseUrl()}?g=${encodeURIComponent(code)}`;
+
+          const token = getEntry().token;
+          $("lien-perso-bloc").hidden = !(me && token);
+          if (token) $("lien-perso").value = `${baseUrl()}?g=${encodeURIComponent(code)}#t=${encodeURIComponent(token)}`;
+          const admin = getEntry().adminToken;
+          $("lien-orga-bloc").hidden = !(s.isAdmin && admin && !s.drawn);
+          if (admin) $("lien-orga").value = `${baseUrl()}?g=${encodeURIComponent(code)}#a=${encodeURIComponent(admin)}`;
+        }
+
+        async function refresh() {
+          const entry = getEntry();
+          try {
+            const s = await rpc("secret_santa_status", {
+              p_code: code,
+              p_token: entry.token || null,
+              p_admin_token: entry.adminToken || null,
+            });
+            render(s);
+            if (state && state.drawn) return; // plus rien ne bouge apres le tirage
+          } catch (error) {
+            if (!state) {
+              $("sous-titre").textContent = /introuvable/i.test(error.message)
+                ? "Ce Secret Santa n'existe pas. Vérifie le lien."
+                : "Impossible de joindre le serveur. Réessaie dans un instant.";
+            }
+          }
+          setTimeout(refresh, REFRESH_MS);
+        }
+
+        // ---------- Actions ----------
+        $("form-creer").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const button = event.submitter || event.target.querySelector("button");
+          button.disabled = true;
+          try {
+            const res = await rpc("secret_santa_create", { p_name: $("nom-groupe").value });
+            const store = loadStore();
+            store[res.code] = { adminToken: res.adminToken };
+            saveStore(store);
+            location.href = `${baseUrl()}?g=${encodeURIComponent(res.code)}`;
+          } catch (error) {
+            say(error.message);
+            button.disabled = false;
+          }
+        });
+
+        $("form-inscription").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const input = $("prenom");
+          const name = input.value.trim();
+          if (!name) return;
+          const button = event.target.querySelector("button");
+          button.disabled = true;
+          say("");
+          try {
+            const res = await rpc("secret_santa_join", { p_code: code, p_name: name });
+            setEntry({ token: res.token, id: res.id });
+            input.value = "";
+            input.blur();
+            say(`Bienvenue ${res.name} ! 🎉`, true);
+            burst(["❄️", "🎁", "⭐", "🎄", "🔔"], 36);
+            await refreshOnce();
+          } catch (error) {
+            say(error.message);
+          } finally {
+            button.disabled = false;
+          }
+        });
+
+        async function refreshOnce() {
+          const entry = getEntry();
+          const s = await rpc("secret_santa_status", {
+            p_code: code,
+            p_token: entry.token || null,
+            p_admin_token: entry.adminToken || null,
+          });
+          render(s);
+        }
+
+        async function removeParticipant(p, isMe) {
+          const question = isMe ? "Te désinscrire du Secret Santa ?" : `Retirer ${p.name} du Secret Santa ?`;
+          if (!confirm(question)) return;
+          const entry = getEntry();
+          try {
+            await rpc("secret_santa_remove", {
+              p_code: code,
+              p_participant_id: p.id,
+              p_admin_token: state.isAdmin ? entry.adminToken : null,
+              p_token: isMe ? entry.token : null,
+            });
+            if (isMe) setEntry({ token: null, id: null });
+            await refreshOnce();
+          } catch (error) {
+            say(error.message);
+          }
+        }
+
+        $("lancer").addEventListener("click", async () => {
+          const n = state ? state.participants.length : 0;
+          if (!confirm(`Lancer le tirage avec ${n} personnes ? Plus personne ne pourra s'inscrire ensuite.`)) return;
+          $("lancer").disabled = true;
+          try {
+            await rpc("secret_santa_draw", { p_code: code, p_admin_token: getEntry().adminToken });
+            burst(["🎅", "🎁", "❄️", "⭐"], 50);
+            say("Tirage effectué ! Chacun peut maintenant ouvrir son cadeau 🎁", true);
+            await refreshOnce();
+          } catch (error) {
+            say(error.message);
+            $("lancer").disabled = false;
+          }
+        });
+
+        $("cadeau").addEventListener("click", () => {
+          if (opened) return;
+          opened = true;
+          $("cadeau").classList.add("ouvert");
+          $("texte-cadeau").hidden = true;
+          setTimeout(() => {
+            $("resultat-bloc").hidden = false;
+            burst(["🎉", "🎁", "⭐", "❄️", "❤️"], 60);
+          }, 450);
+        });
+
+        document.querySelectorAll("[data-copier]").forEach((button) => {
+          button.addEventListener("click", async () => {
+            const input = $(button.dataset.copier);
+            try {
+              await navigator.clipboard.writeText(input.value);
+            } catch {
+              input.select();
+              document.execCommand("copy");
+            }
+            const old = button.textContent;
+            button.textContent = "Copié ✓";
+            setTimeout(() => (button.textContent = old), 1500);
+          });
+        });
+
+        // ---------- Animations ----------
+        function burst(symbols, count) {
+          if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+          for (let i = 0; i < count; i += 1) {
+            const span = document.createElement("span");
+            span.className = "confetti";
+            span.textContent = symbols[i % symbols.length];
+            span.style.left = `${Math.random() * 100}vw`;
+            span.style.fontSize = `${16 + Math.random() * 18}px`;
+            span.style.animationDuration = `${2.2 + Math.random() * 2.2}s`;
+            span.style.animationDelay = `${Math.random() * 0.6}s`;
+            document.body.append(span);
+            setTimeout(() => span.remove(), 5500);
+          }
+        }
+
+        // Guirlande lumineuse
+        (function guirlande() {
+          const svg = $("guirlande-svg");
+          const ns = "http://www.w3.org/2000/svg";
+          const fil = document.createElementNS(ns, "path");
+          let d = "M0 6";
+          for (let x = 0; x < 400; x += 40) d += ` Q${x + 20} 30 ${x + 40} 6`;
+          fil.setAttribute("d", d);
+          fil.setAttribute("stroke", "#2b3a2f");
+          fil.setAttribute("stroke-width", "1.5");
+          fil.setAttribute("fill", "none");
+          svg.append(fil);
+          const couleurs = ["#ff4d5e", "#f4c95d", "#38d27a", "#5aa9ff"];
+          const g = document.createElementNS(ns, "g");
+          for (let i = 0; i < 20; i += 1) {
+            const x = 10 + i * 20;
+            const t = (x % 40) / 40;
+            const y = 6 + 24 * 4 * t * (1 - t) * 0.75 + 4;
+            const c = document.createElementNS(ns, "ellipse");
+            c.setAttribute("cx", x);
+            c.setAttribute("cy", y);
+            c.setAttribute("rx", 3.2);
+            c.setAttribute("ry", 5);
+            c.setAttribute("class", "ampoule");
+            c.setAttribute("fill", couleurs[i % couleurs.length]);
+            c.style.color = couleurs[i % couleurs.length];
+            g.append(c);
+          }
+          svg.append(g);
+        })();
+
+        // Neige
+        (function neige() {
+          const canvas = $("neige");
+          const ctx = canvas.getContext("2d");
+          const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+          let w = 0, h = 0, flocons = [];
+          function resize() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            w = innerWidth; h = innerHeight;
+            canvas.width = w * dpr; canvas.height = h * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            const total = Math.round(Math.min(140, (w * h) / 7000));
+            flocons = Array.from({ length: total }, () => ({
+              x: Math.random() * w,
+              y: Math.random() * h,
+              r: 0.8 + Math.random() * 2.6,
+              v: 0.3 + Math.random() * 0.9,
+              o: Math.random() * Math.PI * 2,
+            }));
+          }
+          function frame() {
+            ctx.clearRect(0, 0, w, h);
+            ctx.fillStyle = "rgba(255,255,255,0.85)";
+            for (const f of flocons) {
+              f.y += f.v;
+              f.o += 0.01;
+              f.x += Math.sin(f.o) * 0.4;
+              if (f.y > h + 5) { f.y = -5; f.x = Math.random() * w; }
+              ctx.beginPath();
+              ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            if (!reduce) requestAnimationFrame(frame);
+          }
+          resize();
+          addEventListener("resize", resize);
+          frame();
+        })();
+
+        // ---------- Demarrage ----------
+        if (!code) {
+          $("sous-titre").textContent = "Crée ton groupe, puis partage le lien à tes amis pour qu'ils s'inscrivent.";
+          $("vue-creer").hidden = false;
+        } else {
+          refresh();
+        }
+      })();
+    </script>
+  </body>
+</html>
