@@ -1,66 +1,16 @@
--- Secret Santa : un code a 4 chiffres pour retrouver son inscription.
+-- Secret Santa : toucher un prenom pour reprendre son inscription.
 --
--- Le jeton personnel vit dans le stockage du navigateur. Un lien ouvert depuis
--- WhatsApp, Messenger ou Instagram puis depuis Safari change de navigateur, et
--- le jeton est perdu. Avec son prenom et son code, on recupere un jeton neuf.
+-- Le jeton personnel vit dans le stockage du navigateur. Le navigateur
+-- integre de WhatsApp l'oublie entre deux ouvertures : on retombait sur la
+-- page d'inscription sans pouvoir tirer. Kevin a choisi (2026-12-09) que
+-- toucher un prenom dans la liste reprenne cette inscription, SANS code, avant
+-- comme apres le tirage. Consequence acceptee : entre amis, quelqu'un qui
+-- touche le prenom d'un autre voit son resultat. Le tirage lui-meme ne change
+-- jamais une fois fait, et les inscriptions sont alors fermees.
 --
--- Contre la devinette (10 000 codes possibles) : 5 essais rates bloquent
--- l'inscription. Seule une remise a zero (SQL Editor) la debloque.
+-- Un participant peut donc avoir plusieurs jetons (un par navigateur) : ils
+-- vivent dans secret_santa_tokens, en plus du jeton d'inscription.
 
-alter table public.secret_santa_participants
-  add column if not exists pin_hash text,
-  add column if not exists failed_logins integer not null default 0;
-
--- L'ancienne signature est remplacee par une version avec code.
-drop function if exists public.secret_santa_join(text, text);
-
-create or replace function public.secret_santa_join(p_code text, p_name text, p_pin text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $$
-declare
-  v_group public.secret_santa_groups;
-  v_name text := regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g');
-  v_token text := public.secret_santa_new_token(24);
-  v_id uuid;
-begin
-  select * into v_group from public.secret_santa_groups where code = p_code for update;
-  if not found then
-    raise exception 'Groupe introuvable' using errcode = 'P0002';
-  end if;
-  if v_group.drawn_at is not null then
-    raise exception 'Le tirage a deja eu lieu' using errcode = '55000';
-  end if;
-  if v_name = '' or char_length(v_name) > 40 then
-    raise exception 'Prenom invalide' using errcode = '22023';
-  end if;
-  if coalesce(p_pin, '') !~ '^[0-9]{4}$' then
-    raise exception 'Le code doit faire 4 chiffres' using errcode = '22023';
-  end if;
-  if (select count(*) from public.secret_santa_participants where group_id = v_group.id) >= 60 then
-    raise exception 'Groupe complet' using errcode = '54000';
-  end if;
-  if exists (
-    select 1 from public.secret_santa_participants
-    where group_id = v_group.id and lower(name) = lower(v_name)
-  ) then
-    raise exception 'Ce prenom est deja inscrit. C''est toi ? Utilise "Deja inscrit"' using errcode = '23505';
-  end if;
-
-  insert into public.secret_santa_participants (group_id, name, token_hash, pin_hash)
-  values (v_group.id, v_name, public.secret_santa_hash(v_token),
-          public.secret_santa_hash(v_group.id::text || ':' || p_pin))
-  returning id into v_id;
-
-  return jsonb_build_object('id', v_id, 'name', v_name, 'token', v_token);
-end;
-$$;
-
--- Retrouver son inscription : prenom + code. Renvoie un jeton neuf (l'ancien
--- appareil garde le sien aussi longtemps qu'il est valide : on ne remplace pas
--- token_hash, on en ajoute un second via la table des jetons ci-dessous).
 create table if not exists public.secret_santa_tokens (
   token_hash text primary key,
   participant_id uuid not null references public.secret_santa_participants(id) on delete cascade,
@@ -69,7 +19,9 @@ create table if not exists public.secret_santa_tokens (
 alter table public.secret_santa_tokens enable row level security;
 revoke all on public.secret_santa_tokens from public, anon, authenticated;
 
-create or replace function public.secret_santa_login(p_code text, p_name text, p_pin text)
+-- Reprendre une inscription (toucher son prenom) : renvoie un jeton neuf
+-- pour ce navigateur ; les autres jetons du participant restent valides.
+create or replace function public.secret_santa_claim(p_code text, p_participant_id uuid)
 returns jsonb
 language plpgsql
 security definer
@@ -84,29 +36,20 @@ begin
   if not found then
     raise exception 'Groupe introuvable' using errcode = 'P0002';
   end if;
-
   select * into v_me from public.secret_santa_participants
-  where group_id = v_group.id
-    and lower(name) = lower(regexp_replace(btrim(coalesce(p_name, '')), '\s+', ' ', 'g'))
-  for update;
+  where group_id = v_group.id and id = p_participant_id;
   if not found then
-    raise exception 'Prenom ou code incorrect' using errcode = '28000';
+    raise exception 'Inscription introuvable' using errcode = 'P0002';
   end if;
-  if v_me.failed_logins >= 5 then
-    raise exception 'Trop d''essais rates, demande a l''organisateur' using errcode = '28000';
+  if (select count(*) from public.secret_santa_tokens where participant_id = v_me.id) >= 30 then
+    delete from public.secret_santa_tokens
+    where token_hash in (
+      select token_hash from public.secret_santa_tokens
+      where participant_id = v_me.id order by created_at limit 10
+    );
   end if;
-  if v_me.pin_hash is null
-     or v_me.pin_hash <> public.secret_santa_hash(v_group.id::text || ':' || coalesce(p_pin, '')) then
-    update public.secret_santa_participants set failed_logins = failed_logins + 1 where id = v_me.id;
-    -- Le compteur doit survivre a l'erreur : on renvoie un resultat au lieu
-    -- de lever une exception (qui annulerait la mise a jour).
-    return jsonb_build_object('error', 'Prenom ou code incorrect');
-  end if;
-
-  update public.secret_santa_participants set failed_logins = 0 where id = v_me.id;
   insert into public.secret_santa_tokens (token_hash, participant_id)
   values (public.secret_santa_hash(v_token), v_me.id);
-
   return jsonb_build_object('id', v_me.id, 'name', v_me.name, 'token', v_token);
 end;
 $$;
@@ -255,7 +198,5 @@ begin
 end;
 $$;
 
-revoke all on function public.secret_santa_join(text, text, text) from public;
-revoke all on function public.secret_santa_login(text, text, text) from public;
-grant execute on function public.secret_santa_join(text, text, text) to anon, authenticated;
-grant execute on function public.secret_santa_login(text, text, text) to anon, authenticated;
+revoke all on function public.secret_santa_claim(text, uuid) from public;
+grant execute on function public.secret_santa_claim(text, uuid) to anon, authenticated;
