@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#f6eedf" />
+    <meta name="apple-mobile-web-app-title" content="Puissance 4" />
+    <meta property="og:title" content="Puissance 4 à deux" />
+    <meta property="og:description" content="Ouvre le lien, mets ton prénom et joue." />
+    <meta property="og:image" content="https://xiogo6.github.io/Site-de-connaissances/puissance-4/apercu.png" />
+    <link rel="icon" href="icone.png" />
+    <link rel="apple-touch-icon" href="icone.png" />
+    <title>Puissance 4</title>
+    <!--
+      Page hors d'Atlas : rien ne la relie a la navigation, le service worker
+      ne la met pas dans son cache d'installation.
+
+      Fonctionnement (voir supabase/migrations/20270101180000_add_puissance4.sql) :
+        - un duel = un lien (?d=code), le meme pour les deux joueurs ;
+        - prenoms, score et partie vivent sur le serveur, qui verifie chaque
+          coup ; le telephone ne retient que "je suis le joueur 1 ou 2", et on
+          le retrouve en touchant son prenom s'il l'a oublie ;
+        - la page interroge le serveur pour voir les coups de l'adversaire.
+    -->
+    <style>
+      :root {
+        --fond: #f6eedf;
+        --encre: #1c2740;
+        --doux: #68718a;
+        --carte: #fffaf0;
+        --bleu: #2460d8;
+        --bleu-fonce: #1a47a6;
+        --rouge: #e23b3b;
+        --rouge-fonce: #b52429;
+        --jaune: #ffc62b;
+        --jaune-fonce: #d99a06;
+        /* Largeur de la grille : bornee par l'ecran dans les deux sens. */
+        --w: min(100vw - 24px, 480px, 100dvh - 296px);
+        color-scheme: light;
+      }
+      * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+      [hidden] { display: none !important; }
+      html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        min-height: 100dvh;
+        font-family: ui-rounded, "SF Pro Rounded", "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: var(--encre);
+        background: radial-gradient(circle at 50% 35%, #fffaf0, var(--fond) 70%);
+        overflow-x: hidden;
+      }
+      button, input { font: inherit; color: inherit; }
+      button { cursor: pointer; border: 0; background: none; touch-action: manipulation; }
+      :focus-visible { outline: 3px solid var(--bleu); outline-offset: 3px; }
+
+      .rouge { --pion: var(--rouge); --pion-fonce: var(--rouge-fonce); }
+      .jaune { --pion: var(--jaune); --pion-fonce: var(--jaune-fonce); }
+      .jeton {
+        border-radius: 50%;
+        background:
+          radial-gradient(circle, transparent 0 46%, var(--pion-fonce) 47% 52%, transparent 53%),
+          linear-gradient(160deg, rgba(255, 255, 255, 0.28), transparent 45%),
+          var(--pion);
+        box-shadow: inset 0 0 0 2px var(--pion-fonce);
+      }
+      /* Le jaune a aussi un centre plein : on distingue les pions sans la couleur. */
+      .jeton.jaune {
+        background:
+          radial-gradient(circle, var(--pion-fonce) 0 20%, transparent 21% 46%, var(--pion-fonce) 47% 52%, transparent 53%),
+          linear-gradient(160deg, rgba(255, 255, 255, 0.35), transparent 45%),
+          var(--pion);
+      }
+
+      main {
+        min-height: 100vh;
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: calc(12px + env(safe-area-inset-top)) 12px calc(10px + env(safe-area-inset-bottom));
+      }
+
+      /* ---------- Accueil, arrivee par le lien ---------- */
+      .accueil { width: 100%; max-width: 380px; text-align: center; }
+      .logo { display: inline-grid; grid-template-columns: repeat(4, 46px); gap: 8px; padding: 12px; border-radius: 20px; background: var(--bleu); box-shadow: 0 6px 0 var(--bleu-fonce); }
+      .logo .jeton { height: 46px; animation: tomber-logo 0.7s cubic-bezier(0.5, 0, 0.9, 0.6) both; }
+      .logo .jeton:nth-child(2) { animation-delay: 0.12s; }
+      .logo .jeton:nth-child(3) { animation-delay: 0.24s; }
+      .logo .jeton:nth-child(4) { animation-delay: 0.36s; }
+      @keyframes tomber-logo {
+        0% { transform: translateY(-60vh); }
+        62% { transform: none; animation-timing-function: ease-out; }
+        80% { transform: translateY(-10px); animation-timing-function: ease-in; }
+        100% { transform: none; }
+      }
+      h1 { margin: 26px 0 6px; font-size: 2rem; line-height: 1.15; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+      .accueil p { margin: 0 0 20px; color: var(--doux); line-height: 1.45; }
+      form { display: grid; gap: 12px; }
+      input {
+        width: 100%; padding: 15px 18px; font-size: 1.1rem; text-align: center;
+        border: 2px solid #ded3bd; border-radius: 16px; background: #fff; outline: none;
+      }
+      input:focus { border-color: var(--bleu); }
+      .principal {
+        width: 100%; min-height: 54px; padding: 12px 20px; border-radius: 16px;
+        font-size: 1.12rem; font-weight: 700; color: #fff;
+        background: var(--bleu); box-shadow: 0 5px 0 var(--bleu-fonce);
+        transition: transform 0.08s, box-shadow 0.08s;
+      }
+      .principal:active { transform: translateY(4px); box-shadow: 0 1px 0 var(--bleu-fonce); }
+      .principal:disabled { opacity: 0.55; }
+      .lien { min-height: 44px; padding: 6px 10px; font-size: 0.92rem; color: var(--doux); text-decoration: underline; text-underline-offset: 3px; }
+      .choix { display: grid; gap: 12px; }
+      .choix button {
+        display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 10px 16px;
+        border-radius: 16px; background: #fff; border: 2px solid #ded3bd; font-weight: 700; font-size: 1.05rem; text-align: left;
+      }
+      .choix button:active { transform: scale(0.98); }
+      .choix .jeton { flex: none; width: 32px; height: 32px; }
+      .choix span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .choix small { color: var(--doux); font-weight: 600; font-variant-numeric: tabular-nums; }
+      .reprises { margin-top: 28px; }
+      .reprises h2 { margin: 0 0 10px; font-size: 1rem; }
+
+      /* ---------- Jeu ---------- */
+      #jeu { width: var(--w); display: flex; flex-direction: column; }
+      .scores { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
+      .joueur {
+        display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 3px; min-width: 0; padding: 8px 12px;
+        border-radius: 16px; background: var(--carte); border: 2px solid transparent;
+        transition: border-color 0.25s, transform 0.25s, opacity 0.25s; opacity: 0.72;
+      }
+      .joueur:last-child { flex-direction: row-reverse; text-align: right; }
+      .joueur.actif { border-color: var(--pion); opacity: 1; transform: translateY(-2px); }
+      .joueur .jeton { flex: none; width: 28px; height: 28px; }
+      .joueur.actif .jeton { animation: attendre 1.3s ease-in-out infinite; }
+      @keyframes attendre { 50% { transform: translateY(-4px); } }
+      .joueur .nom { order: 1; flex: 0 0 100%; min-width: 0; font-weight: 700; font-size: 0.95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .joueur .victoires { font-size: 1.65rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+      .victoires.monte { animation: monter 0.7s cubic-bezier(0.2, 1.6, 0.4, 1); }
+      @keyframes monter { 35% { transform: scale(1.8); } }
+      .nuls { font-size: 0.78rem; color: var(--doux); text-align: center; min-width: 2.6em; }
+
+      #statut { margin: 14px 0 0; min-height: 1.35em; text-align: center; font-size: 1.22rem; font-weight: 800; overflow-wrap: anywhere; }
+      #statut.nouveau { animation: paraitre 0.35s cubic-bezier(0.2, 1.4, 0.4, 1); }
+      @keyframes paraitre { from { opacity: 0; transform: translateY(8px) scale(0.95); } }
+      #note { margin: 2px 0 0; min-height: 1.3em; text-align: center; font-size: 0.88rem; color: var(--doux); }
+      #note.alerte { color: var(--rouge-fonce); font-weight: 600; }
+
+      .plateau { position: relative; width: var(--w); padding-top: calc(var(--w) * 100 / 740); touch-action: none; user-select: none; -webkit-user-select: none; }
+      .grille { position: relative; aspect-ratio: 740 / 640; }
+      .grille > svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; overflow: visible; }
+      .pions { position: absolute; inset: 0; z-index: 1; }
+      .pions .jeton { position: absolute; width: calc(88% * 100 / 740); aspect-ratio: 1; will-change: transform; }
+      .pions.fini .jeton:not(.apercu) { transition: opacity 0.4s; opacity: 0.38; }
+      .pions.fini .jeton.gagnant:not(.apercu) { opacity: 1; }
+      .pions .gagnant::after {
+        content: ""; position: absolute; inset: 0; border-radius: 50%;
+        box-shadow: inset 0 0 0 5px #fff; animation: luire 0.9s ease-in-out infinite alternate;
+      }
+      @keyframes luire { from { opacity: 0.25; } }
+      .apercu { opacity: 0; transition: left 0.12s ease-out, opacity 0.15s; }
+      .apercu.visible { opacity: 1; }
+      .apercu.flotte { animation: flotter 1.5s ease-in-out infinite; }
+      @keyframes flotter { 50% { transform: translateY(-7%); } }
+      .colonnes { position: absolute; inset: 0 2.7%; z-index: 4; display: grid; grid-template-columns: repeat(7, 1fr); }
+      .colonnes button { border-radius: 12px; }
+      .plateau.jouable .colonnes button.vise { background: rgba(255, 255, 255, 0.13); }
+      .colonnes button:focus-visible { outline-offset: -3px; }
+      .secoue { animation: secouer 0.38s ease; }
+      @keyframes secouer { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+      #trait { stroke-dasharray: 1; stroke-dashoffset: 1; }
+      #trait.trace { stroke-dashoffset: 0; transition: stroke-dashoffset 0.5s ease-out; }
+      .trappe { transition: transform 0.22s ease-in; }
+      .trappe.ouverte { transform: translateX(-60px); }
+
+      .pied { padding-top: 20px; text-align: center; }
+      .pied .principal.cache { visibility: hidden; }
+      .pied .principal:not(.cache) { animation: paraitre 0.4s cubic-bezier(0.2, 1.4, 0.4, 1); }
+      .liens { display: flex; justify-content: center; margin-top: 8px; }
+      .liens .lien { padding: 6px; font-size: 0.82rem; white-space: nowrap; }
+
+      .message { min-height: 1.4em; margin: 14px 0 0 !important; color: var(--rouge-fonce) !important; }
+      #confettis { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 10; pointer-events: none; }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation: none !important; transition: none !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="accueil" id="accueil">
+        <div class="logo" aria-hidden="true">
+          <span class="jeton rouge"></span><span class="jeton jaune"></span><span class="jeton rouge"></span><span class="jeton jaune"></span>
+        </div>
+        <h1 id="titre">Puissance 4</h1>
+        <p id="texte">Chargement…</p>
+        <form id="form" hidden>
+          <input id="prenom" maxlength="20" placeholder="Ton prénom" aria-label="Ton prénom" autocomplete="given-name" autocapitalize="words" required />
+          <button class="principal" id="valider">Jouer</button>
+        </form>
+        <div class="choix" id="choix" hidden></div>
+        <button class="lien" id="deja" type="button" hidden></button>
+        <p class="message" id="message" role="alert"></p>
+        <div class="reprises" id="reprises" hidden>
+          <h2>Tes duels</h2>
+          <div class="choix" id="liste-reprises"></div>
+        </div>
+      </section>
+
+      <section id="jeu" hidden>
+        <div class="scores">
+          <div class="joueur rouge" id="j1"><span class="jeton rouge"></span><span class="nom"></span><span class="victoires">0</span></div>
+          <div class="nuls" id="nuls"></div>
+          <div class="joueur jaune" id="j2"><span class="jeton jaune"></span><span class="nom"></span><span class="victoires">0</span></div>
+        </div>
+        <p id="statut" role="status"></p>
+        <p id="note"></p>
+        <div class="plateau" id="plateau">
+          <div class="grille" id="grille">
+            <div class="pions" id="pions"></div>
+            <svg viewBox="0 0 740 640" aria-hidden="true">
+              <defs>
+                <mask id="trous"><rect width="740" height="640" rx="34" fill="#fff" /><g id="trous-g" fill="#000"></g></mask>
+              </defs>
+              <path d="M20 632 L4 674 H64 L74 632 Z M720 632 L736 674 H676 L666 632 Z" fill="#1a47a6" />
+              <g mask="url(#trous)">
+                <rect width="740" height="640" rx="34" fill="#2460d8" />
+                <rect width="740" height="10" fill="#4c82ee" />
+                <rect y="624" width="740" height="16" fill="#1a47a6" />
+              </g>
+              <g id="bords" fill="none" stroke="#1a47a6" stroke-width="5"></g>
+              <rect class="trappe" id="trappe" x="60" y="628" width="620" height="12" rx="6" fill="#4c82ee" />
+              <line id="trait" pathLength="1" stroke="#fff" stroke-width="12" stroke-linecap="round" opacity="0.9" />
+            </svg>
+          </div>
+          <div class="colonnes" id="colonnes"></div>
+        </div>
+        <div class="pied">
+          <button class="principal" id="action" type="button"></button>
+          <div class="liens">
+            <button class="lien" id="copier" type="button">Copier le lien</button>
+            <button class="lien" id="changer" type="button">Changer de joueur</button>
+            <button class="lien" id="autre" type="button">Autre duel</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <canvas id="confettis" aria-hidden="true"></canvas>
+
+    <script>
+      (function () {
+        const SUPABASE_URL = "https://cmmlgojptwolqbriexse.supabase.co";
+        const SUPABASE_KEY = "sb_publishable_zoF-bkuVgEm9e7cbFG8lwA_kxRIHoPk";
+        const STORAGE = "puissance4";
+        const COULEURS = ["rouge", "jaune"];
+
+        const $ = (id) => document.getElementById(id);
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const calme = matchMedia("(prefers-reduced-motion: reduce)");
+
+        // ---------- Memoire du telephone : mes duels et ma place dans chacun ----------
+        let memoire = {};
+        try { memoire = JSON.parse(localStorage.getItem(STORAGE)) || {}; } catch {}
+        function retenir(code, infos) {
+          if (infos) memoire[code] = { ...memoire[code], ...infos, at: Date.now() };
+          else delete memoire[code];
+          try { localStorage.setItem(STORAGE, JSON.stringify(memoire)); } catch {}
+        }
+
+        // ---------- Serveur ----------
+        async function rpc(name, body) {
+          const abort = new AbortController();
+          const timer = setTimeout(() => abort.abort(), 10000);
+          try {
+            const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/puissance4_${name}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY },
+              body: JSON.stringify(body),
+              signal: abort.signal,
+            });
+            const data = await response.json().catch(() => null);
+            if (!response.ok) {
+              const error = new Error((data && data.message) || `Erreur ${response.status}`);
+              error.refus = response.status < 500 && response.status !== 429;
+              error.code = data && data.code;
+              throw error;
+            }
+            return data;
+          } catch (error) {
+            if (error.refus === undefined) error.message = "Connexion impossible. Réessaie dans un instant.";
+            throw error;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+
+        // Les coups et la relance peuvent etre renvoyes sans risque : le serveur
+        // reconnait un envoi deja pris en compte.
+        async function rpcInsistant(name, body) {
+          for (let essai = 0; ; essai += 1) {
+            try {
+              return await rpc(name, body);
+            } catch (error) {
+              if (error.refus || essai >= 3) throw error;
+              noter("Connexion difficile, nouvel essai…", true);
+              await wait(700 * (essai + 1));
+            }
+          }
+        }
+
+        // ---------- Regles (le serveur a le dernier mot) ----------
+        const joueurDuCoup = (i, starter) => (i % 2 === 0 ? starter : 3 - starter);
+        const hauteur = (moves, col) => moves.split(String(col)).length - 1;
+
+        function alignement(moves) {
+          const grille = {};
+          const hauteurs = [0, 0, 0, 0, 0, 0, 0];
+          let x = 0, y = 0;
+          [...moves].forEach((c, i) => {
+            x = Number(c);
+            y = hauteurs[x]++;
+            grille[`${x},${y}`] = i % 2;
+          });
+          const qui = (moves.length - 1) % 2;
+          let cases = [];
+          const lignes = [];
+          for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+            let a = 0, b = 0;
+            while (grille[`${x + (b + 1) * dx},${y + (b + 1) * dy}`] === qui) b += 1;
+            while (grille[`${x - (a + 1) * dx},${y - (a + 1) * dy}`] === qui) a += 1;
+            if (a + b >= 3) {
+              const ligne = [];
+              for (let k = -a; k <= b; k += 1) ligne.push([x + k * dx, y + k * dy]);
+              lignes.push(ligne);
+              cases = cases.concat(ligne);
+            }
+          }
+          return { cases, ligne: lignes[0] };
+        }
+
+        // ---------- Etat ----------
+        let code = new URLSearchParams(location.search).get("d");
+        let place = null; // 1 ou 2
+        let duel = null; // dernier etat recu du serveur
+        let vu = null; // ce que la grille montre : { round, starter, moves, fete }
+        let envoi = false; // un coup ou une relance est en route
+        let anime = false; // la grille rattrape l'etat du serveur
+        let dernierChangement = Date.now();
+        let visee = 3;
+
+        const adversaire = () => duel.names[2 - place];
+        const aMoiDeJouer = () =>
+          Boolean(duel && place && duel.names[1] && duel.winner === null && !envoi && !anime &&
+            vu.round === duel.round && vu.moves === duel.moves &&
+            joueurDuCoup(duel.moves.length, duel.starter) === place);
+
+        function recevoir(nouveau) {
+          if (!nouveau || (duel && nouveau.version < duel.version)) return;
+          if (!duel || nouveau.version > duel.version) dernierChangement = Date.now();
+          duel = nouveau;
+          if (place) retenir(code, { place, names: duel.names, wins: duel.wins });
+          rattraper();
+        }
+
+        // ---------- Grille ----------
+        const NS = "http://www.w3.org/2000/svg";
+        const centre = (col, row) => [70 + 100 * col, 70 + 100 * (5 - row)];
+        for (let col = 0; col < 7; col += 1) {
+          for (let row = 0; row < 6; row += 1) {
+            for (const [parent, r] of [["trous-g", 40], ["bords", 41]]) {
+              const c = document.createElementNS(NS, "circle");
+              const [cx, cy] = centre(col, row);
+              c.setAttribute("cx", cx);
+              c.setAttribute("cy", cy);
+              c.setAttribute("r", r);
+              $(parent).append(c);
+            }
+          }
+          const b = document.createElement("button");
+          b.type = "button";
+          b.setAttribute("aria-label", `Colonne ${col + 1}`);
+          $("colonnes").append(b);
+        }
+        const boutons = [...$("colonnes").children];
+
+        function creerPion(joueur, col, row) {
+          const pion = document.createElement("span");
+          pion.className = `jeton ${COULEURS[joueur - 1]}`;
+          pion.style.left = `${((26 + 100 * col) / 740) * 100}%`;
+          pion.style.top = `${((26 + 100 * (5 - row)) / 640) * 100}%`;
+          pion.dataset.case = `${col},${row}`;
+          return pion;
+        }
+
+        const apercu = creerPion(1, 3, 6);
+        apercu.classList.add("apercu");
+
+        function montrerApercu() {
+          const oui = aMoiDeJouer();
+          $("plateau").classList.toggle("jouable", oui);
+          if (place) apercu.className = `jeton ${COULEURS[place - 1]} apercu flotte${oui ? " visible" : ""}`;
+          apercu.style.left = `${((26 + 100 * visee) / 740) * 100}%`;
+          boutons.forEach((b, i) => b.classList.toggle("vise", i === visee));
+        }
+
+        // Chute libre avec deux rebonds ; une unite = une rangee. Le pion part
+        // d'au-dessus de la grille, donc une colonne vide tombe plus longtemps.
+        const PAS = 100 / 0.88; // une rangee, en % de la taille du pion
+        function tomber(pion, rangees) {
+          if (calme.matches) return Promise.resolve();
+          const g = 62; // rangees par seconde carree
+          const t1 = Math.sqrt((2 * rangees) / g);
+          const v = g * t1;
+          const rebonds = [0.26, 0.11].map((k) => ({ v: v * k, t: (2 * v * k) / g }));
+          const total = t1 + rebonds[0].t + rebonds[1].t;
+          const images = [];
+          for (let i = 0; i <= 48; i += 1) {
+            let t = (i / 48) * total;
+            let h;
+            if (t < t1) h = rangees - (g * t * t) / 2;
+            else {
+              t -= t1;
+              const r = t < rebonds[0].t ? rebonds[0] : rebonds[1];
+              if (r === rebonds[1]) t -= rebonds[0].t;
+              h = Math.max(0, r.v * t - (g * t * t) / 2);
+            }
+            images.push({ transform: `translateY(${-h * PAS}%)` });
+          }
+          images[48] = { transform: "translateY(0)" };
+          setTimeout(() => navigator.vibrate && navigator.vibrate(10), t1 * 1000);
+          return pion.animate(images, { duration: total * 1000 }).finished.catch(() => {});
+        }
+
+        function poser(col) {
+          const row = hauteur(vu.moves, col);
+          const pion = creerPion(joueurDuCoup(vu.moves.length, vu.starter), col, row);
+          vu.moves += col;
+          $("pions").append(pion);
+          return tomber(pion, 6 - row);
+        }
+
+        function redessiner(round, starter, moves) {
+          effacerFin();
+          $("pions").replaceChildren(apercu);
+          vu = { round, starter, moves: "", fete: false };
+          for (const c of moves) {
+            const row = hauteur(vu.moves, c);
+            $("pions").append(creerPion(joueurDuCoup(vu.moves.length, starter), Number(c), row));
+            vu.moves += c;
+          }
+        }
+
+        function effacerFin() {
+          $("pions").classList.remove("fini");
+          $("trait").classList.remove("trace");
+          $("trait").style.display = "none";
+        }
+
+        // Comme sur le vrai jeu : la trappe du bas s'ouvre et les pions tombent.
+        async function vider() {
+          effacerFin();
+          const pions = [...$("pions").querySelectorAll(".jeton:not(.apercu)")];
+          if (pions.length && !calme.matches) {
+            $("trappe").classList.add("ouverte");
+            await wait(160);
+            await Promise.all(pions.map((pion) => {
+              const [col, row] = pion.dataset.case.split(",").map(Number);
+              return pion.animate(
+                [
+                  { transform: "translateY(0)", opacity: 1 },
+                  { opacity: 1, offset: 0.75 },
+                  { transform: `translateY(${(row + 5) * PAS}%)`, opacity: 0 },
+                ],
+                { duration: 430 + row * 45, delay: row * 22 + ((col * 37) % 50), easing: "cubic-bezier(0.5, 0, 0.9, 0.55)", fill: "forwards" }
+              ).finished.catch(() => {});
+            }));
+            $("trappe").classList.remove("ouverte");
+          }
+          $("pions").replaceChildren(apercu);
+        }
+
+        function montrerFin(winner, anime) {
+          vu.fete = true;
+          if (winner === 0) {
+            if (anime) secouer($("grille"));
+            return;
+          }
+          const { cases, ligne } = alignement(vu.moves);
+          if (!ligne) return;
+          const cles = new Set(cases.map(String));
+          $("pions").querySelectorAll(".jeton:not(.apercu)").forEach((pion) => {
+            pion.classList.toggle("gagnant", cles.has(pion.dataset.case));
+          });
+          $("pions").classList.add("fini");
+          const trait = $("trait");
+          const [x1, y1] = centre(...ligne[0]);
+          const [x2, y2] = centre(...ligne[ligne.length - 1]);
+          for (const [k, v] of Object.entries({ x1, y1, x2, y2 })) trait.setAttribute(k, v);
+          trait.style.display = "";
+          void trait.getBoundingClientRect();
+          trait.classList.add("trace");
+          if (anime && winner === place) {
+            confettis(COULEURS[winner - 1]);
+            if (navigator.vibrate) navigator.vibrate([30, 50, 30, 50, 80]);
+          }
+        }
+
+        function secouer(el) {
+          el.classList.remove("secoue");
+          void el.offsetWidth;
+          el.classList.add("secoue");
+        }
+
+        // Amene la grille jusqu'a l'etat du serveur, en montrant chaque coup.
+        async function rattraper() {
+          if (!place) return accueillir();
+          if (anime || envoi) return;
+          anime = true;
+          try {
+            if (!vu) {
+              $("accueil").hidden = true;
+              $("jeu").hidden = false;
+              redessiner(duel.round, duel.starter, duel.moves);
+              if (duel.winner !== null) montrerFin(duel.winner, false);
+              scores(false);
+            }
+            for (;;) {
+              const d = duel;
+              if (vu.round === d.round) {
+                if (!d.moves.startsWith(vu.moves)) {
+                  redessiner(d.round, d.starter, d.moves);
+                }
+                while (vu.moves.length < d.moves.length) {
+                  statut();
+                  await poser(Number(d.moves[vu.moves.length]));
+                }
+                if (d.winner !== null && !vu.fete) montrerFin(d.winner, true);
+                scores(true);
+              } else if (d.round === vu.round + 1 && d.previousMoves.startsWith(vu.moves)) {
+                // L'adversaire a deja relance : finir d'abord la partie que je regardais.
+                if (!vu.fete) {
+                  while (vu.moves.length < d.previousMoves.length) await poser(Number(d.previousMoves[vu.moves.length]));
+                  const gagne = alignement(vu.moves).ligne ? joueurDuCoup(vu.moves.length - 1, vu.starter) : 0;
+                  montrerFin(gagne, true);
+                  scores(true);
+                  ecrireStatut(phraseFin(gagne));
+                  await wait(2600);
+                }
+                await vider();
+                vu = { round: d.round, starter: d.starter, moves: "", fete: false };
+              } else {
+                redessiner(d.round, d.starter, d.moves);
+                if (d.winner !== null) montrerFin(d.winner, false);
+                scores(false);
+              }
+              if (d === duel && vu.round === d.round && vu.moves === d.moves) break;
+            }
+          } finally {
+            anime = false;
+          }
+          statut();
+        }
+
+        // ---------- Textes autour de la grille ----------
+        function ecrireStatut(texte) {
+          const el = $("statut");
+          if (el.textContent === texte) return;
+          el.textContent = texte;
+          el.classList.remove("nouveau");
+          void el.offsetWidth;
+          el.classList.add("nouveau");
+        }
+        function noter(texte, alerte) {
+          $("note").textContent = texte || "";
+          $("note").classList.toggle("alerte", Boolean(alerte));
+        }
+        const phraseFin = (winner) =>
+          winner === 0 ? "Match nul, la grille est pleine" : winner === place ? "Tu as gagné !" : `${adversaire()} gagne la partie`;
+
+        function scores(animer) {
+          [1, 2].forEach((n) => {
+            const carte = $(`j${n}`);
+            const nom = duel.names[n - 1];
+            carte.querySelector(".nom").textContent = nom ? (n === place ? `${nom} (toi)` : nom) : "En attente…";
+            const el = carte.querySelector(".victoires");
+            const valeur = String(duel.wins[n - 1]);
+            if (el.textContent !== valeur) {
+              el.textContent = valeur;
+              if (animer) {
+                el.classList.remove("monte");
+                void el.offsetWidth;
+                el.classList.add("monte");
+              }
+            }
+          });
+          $("nuls").textContent = duel.draws ? `${duel.draws} nul${duel.draws > 1 ? "s" : ""}` : "";
+        }
+
+        function statut(garderNote) {
+          const seul = !duel.names[1];
+          const fini = duel.winner !== null && vu.fete;
+          const tour = joueurDuCoup(vu.moves.length, vu.starter);
+          [1, 2].forEach((n) => $(`j${n}`).classList.toggle("actif", !seul && (fini ? duel.winner === n : tour === n)));
+          if (!garderNote) noter("");
+          if (seul) {
+            ecrireStatut("Invite ton adversaire");
+            noter("La partie commence dès son arrivée.");
+          } else if (fini) {
+            ecrireStatut(phraseFin(duel.winner));
+          } else {
+            ecrireStatut(tour === place ? "À toi de jouer" : `Au tour de ${adversaire()}`);
+            if (!garderNote && !vu.moves) noter(`Partie ${duel.round} : ${tour === place ? "tu commences" : `${adversaire()} commence`}.`);
+          }
+          const action = $("action");
+          // Masque sans liberer sa place : un double appui ne doit pas tomber sur les liens.
+          action.classList.toggle("cache", !(seul || fini));
+          action.textContent = seul ? "Envoyer le lien" : "Rejouer";
+          action.disabled = envoi;
+          document.title = !seul && !fini && tour === place ? "● À toi de jouer" : "Puissance 4";
+          montrerApercu();
+        }
+
+        // ---------- Jouer ----------
+        async function jouer(col) {
+          dernierChangement = Date.now();
+          if (!aMoiDeJouer()) {
+            if (duel && duel.names[1] && duel.winner === null) secouer($("statut"));
+            return;
+          }
+          if (hauteur(duel.moves, col) >= 6) {
+            noter("Cette colonne est pleine.", true);
+            secouer($("grille"));
+            return;
+          }
+          const coup = { p_code: code, p_player: place, p_round: duel.round, p_index: duel.moves.length, p_column: col };
+          envoi = true;
+          const chute = poser(col);
+          statut();
+          let reponse = null, erreur = null;
+          try { reponse = await rpcInsistant("play", coup); } catch (error) { erreur = error; }
+          await chute;
+          envoi = false;
+          if (erreur) {
+            redessiner(duel.round, duel.starter, duel.moves);
+            statut();
+            noter(erreur.message, true);
+            actualiser();
+            return;
+          }
+          recevoir(reponse);
+          // Une interrogation plus recente a pu arriver avant cette reponse.
+          rattraper();
+        }
+
+        async function rejouer() {
+          if (envoi || anime) return;
+          envoi = true;
+          $("action").disabled = true;
+          let erreur = null, reponse = null;
+          try { reponse = await rpcInsistant("rematch", { p_code: code, p_round: duel.round }); } catch (error) { erreur = error; }
+          envoi = false;
+          if (erreur) {
+            statut();
+            noter(erreur.message, true);
+          } else {
+            $("action").classList.add("cache");
+            recevoir(reponse);
+          }
+        }
+
+        const colonneSous = (event) => {
+          const r = $("colonnes").getBoundingClientRect();
+          return Math.max(0, Math.min(6, Math.floor(((event.clientX - r.left) / r.width) * 7)));
+        };
+        // Doigt pose : le pion suit le doigt ; doigt leve : il tombe. Lever le
+        // doigt hors du plateau annule.
+        let doigt = false;
+        $("plateau").addEventListener("pointerdown", (event) => {
+          if (event.button) return;
+          doigt = true;
+          $("plateau").setPointerCapture(event.pointerId);
+          visee = colonneSous(event);
+          montrerApercu();
+        });
+        $("plateau").addEventListener("pointermove", (event) => {
+          if (!doigt && event.pointerType !== "mouse") return;
+          const col = colonneSous(event);
+          if (col !== visee) { visee = col; montrerApercu(); }
+        });
+        $("plateau").addEventListener("pointerup", (event) => {
+          if (!doigt) return;
+          doigt = false;
+          const r = $("plateau").getBoundingClientRect();
+          const marge = 30;
+          if (event.clientY < r.top - marge || event.clientY > r.bottom + marge || event.clientX < r.left - marge || event.clientX > r.right + marge) return;
+          jouer(colonneSous(event));
+        });
+        $("plateau").addEventListener("pointercancel", () => { doigt = false; });
+        // Clavier et lecteurs d'ecran (un clic sans pointeur).
+        boutons.forEach((b, col) => {
+          b.addEventListener("focus", () => { if (!doigt) { visee = col; montrerApercu(); } });
+          b.addEventListener("click", (event) => { if (event.detail === 0) { visee = col; jouer(col); } });
+        });
+
+        // ---------- Lien ----------
+        const adresse = () => `${location.origin}${location.pathname}?d=${code}`;
+        async function copier() {
+          try {
+            await navigator.clipboard.writeText(adresse());
+            noter("Lien copié.");
+          } catch {
+            prompt("Copie ce lien :", adresse());
+          }
+        }
+        $("action").addEventListener("click", async () => {
+          if (duel.names[1]) return rejouer();
+          if (!navigator.share) return copier();
+          try {
+            await navigator.share({ title: "Puissance 4", text: "Je te défie au Puissance 4 !", url: adresse() });
+          } catch (error) {
+            if (error.name !== "AbortError") copier();
+          }
+        });
+        $("copier").addEventListener("click", copier);
+        $("changer").addEventListener("click", () => {
+          if (envoi || anime) return;
+          place = null;
+          vu = null;
+          retenir(code, null);
+          accueillir();
+        });
+        $("autre").addEventListener("click", () => { location.href = location.pathname; });
+
+        // ---------- Accueil ----------
+        function dire(texte) { $("message").textContent = texte || ""; }
+
+        function entrer(nouvellePlace) {
+          place = nouvellePlace;
+          dire("");
+          recevoir(duel);
+        }
+
+        function boutonJoueur(joueur, texte, detail, action) {
+          const b = document.createElement("button");
+          b.type = "button";
+          const jeton = document.createElement("span");
+          jeton.className = `jeton ${COULEURS[joueur - 1]}`;
+          const nom = document.createElement("span");
+          nom.textContent = texte;
+          const small = document.createElement("small");
+          small.textContent = detail || "";
+          b.append(jeton, nom, small);
+          b.addEventListener("click", action);
+          return b;
+        }
+
+        function accueillir() {
+          $("jeu").hidden = true;
+          $("accueil").hidden = false;
+          document.title = "Puissance 4";
+          const complet = Boolean(duel && duel.names[1]);
+          $("form").hidden = complet;
+          $("choix").hidden = !complet;
+          $("deja").hidden = !duel || complet;
+          $("reprises").hidden = true;
+          if (!duel) {
+            $("titre").textContent = "Puissance 4";
+            $("texte").textContent = "Mets ton prénom, puis envoie le lien à la personne que tu veux défier.";
+            $("valider").textContent = "Créer un duel";
+            const connus = Object.entries(memoire).sort((a, b) => b[1].at - a[1].at).slice(0, 5);
+            $("reprises").hidden = !connus.length;
+            $("liste-reprises").replaceChildren(...connus.map(([c, m]) => {
+              const autre = m.names[2 - m.place];
+              return boutonJoueur(m.place, autre ? `Contre ${autre}` : "En attente d'un adversaire",
+                autre ? `${m.wins[m.place - 1]} – ${m.wins[2 - m.place]}` : "", () => { location.href = `${location.pathname}?d=${c}`; });
+            }));
+          } else if (complet) {
+            $("titre").textContent = "Qui es-tu ?";
+            $("texte").textContent = "Touche ton prénom pour reprendre la partie.";
+            $("choix").replaceChildren(...[1, 2].map((n) =>
+              boutonJoueur(n, duel.names[n - 1], `${duel.wins[n - 1]} victoire${duel.wins[n - 1] > 1 ? "s" : ""}`, () => entrer(n))));
+          } else {
+            $("titre").textContent = `${duel.names[0]} te défie !`;
+            $("texte").textContent = "Mets ton prénom pour commencer la partie.";
+            $("valider").textContent = "Jouer";
+            $("deja").textContent = `Je suis ${duel.names[0]}`;
+          }
+        }
+        $("deja").addEventListener("click", () => entrer(1));
+
+        $("form").addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const nom = $("prenom").value.trim();
+          if (!nom) return;
+          $("valider").disabled = true;
+          dire("");
+          try {
+            if (code) {
+              duel = await rpc("join", { p_code: code, p_name: nom });
+              $("prenom").blur();
+              entrer(2);
+            } else {
+              duel = await rpc("create", { p_name: nom });
+              code = duel.code;
+              history.replaceState(null, "", `?d=${code}`);
+              $("prenom").blur();
+              entrer(1);
+              suivre();
+            }
+          } catch (error) {
+            dire(error.message);
+            if (code) actualiser();
+          } finally {
+            $("valider").disabled = false;
+          }
+        });
+
+        // ---------- Suivi de l'adversaire ----------
+        let enPanne = false;
+        async function actualiser() {
+          if (envoi) return;
+          try {
+            const etat = await rpc("state", { p_code: code, p_version: duel ? duel.version : null });
+            if (enPanne) { enPanne = false; if (vu && !anime) statut(); }
+            if (etat && !envoi) recevoir(etat);
+          } catch (error) {
+            if (error.code === "P0002") {
+              retenir(code, null);
+              code = null; duel = null; place = null; vu = null;
+              history.replaceState(null, "", location.pathname);
+              accueillir();
+              dire("Ce duel n'existe plus. Tu peux en créer un nouveau.");
+            } else if (vu) {
+              enPanne = true;
+              noter("Connexion perdue, nouvel essai…", true);
+            } else if (!duel) {
+              $("texte").textContent = "Impossible de joindre le serveur, nouvel essai…";
+            }
+          }
+        }
+
+        // Rapide quand on attend un coup, puis de plus en plus espace si rien ne
+        // bouge. Ecran eteint ou autre onglet : arret, et reprise au retour.
+        let minuteur = null;
+        async function suivre() {
+          clearTimeout(minuteur);
+          if (!code || document.hidden) return;
+          await actualiser();
+          const calmeDepuis = Date.now() - dernierChangement;
+          clearTimeout(minuteur);
+          minuteur = setTimeout(suivre, calmeDepuis < 120000 ? 1200 : calmeDepuis < 600000 ? 3000 : 8000);
+        }
+        document.addEventListener("visibilitychange", () => {
+          dernierChangement = Date.now();
+          suivre();
+        });
+        window.addEventListener("online", suivre);
+
+        // ---------- Confettis : des pions de la couleur du vainqueur ----------
+        function confettis(couleur) {
+          if (calme.matches) return;
+          const canvas = $("confettis");
+          const ctx = canvas.getContext("2d");
+          const dpr = Math.min(devicePixelRatio || 1, 2);
+          canvas.width = innerWidth * dpr;
+          canvas.height = innerHeight * dpr;
+          ctx.scale(dpr, dpr);
+          const teintes = couleur === "rouge" ? ["#e23b3b", "#b52429", "#ff8a7a", "#2460d8"] : ["#ffc62b", "#d99a06", "#ffe38a", "#2460d8"];
+          const grains = Array.from({ length: 130 }, (_, i) => {
+            const gauche = i % 2 === 0;
+            return {
+              x: gauche ? -10 : innerWidth + 10, y: innerHeight * 0.72,
+              vx: (gauche ? 1 : -1) * (120 + Math.random() * 420), vy: -(420 + Math.random() * 620),
+              r: 4 + Math.random() * 6, a: Math.random() * 6, va: 4 + Math.random() * 8, c: teintes[i % 4],
+            };
+          });
+          let avant = performance.now();
+          const debut = avant;
+          (function image(t) {
+            const dt = Math.min(0.04, Math.max(0, (t - avant) / 1000));
+            avant = t;
+            ctx.clearRect(0, 0, innerWidth, innerHeight);
+            if (t - debut > 4200) return;
+            for (const p of grains) {
+              p.vy += 900 * dt;
+              p.vx *= 1 - 0.6 * dt;
+              p.x += p.vx * dt;
+              p.y += p.vy * dt;
+              p.a += p.va * dt;
+              ctx.fillStyle = p.c;
+              ctx.beginPath();
+              ctx.ellipse(p.x, p.y, p.r, p.r * Math.abs(Math.cos(p.a)) + 0.5, 0, 0, 7);
+              ctx.fill();
+            }
+            requestAnimationFrame(image);
+          })(avant);
+        }
+
+        // ---------- Demarrage ----------
+        if (!code) {
+          accueillir();
+        } else {
+          if (memoire[code]) place = memoire[code].place;
+          suivre();
+        }
+      })();
+    </script>
+  </body>
+</html>
