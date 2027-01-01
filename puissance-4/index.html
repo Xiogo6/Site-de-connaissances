@@ -162,6 +162,13 @@
         box-shadow: inset 0 0 0 5px #fff; animation: luire 0.9s ease-in-out infinite alternate;
       }
       @keyframes luire { from { opacity: 0.25; } }
+      /* Dernier pion de l'adversaire : leger halo clair. */
+      .pions .dernier::after {
+        content: ""; position: absolute; inset: 5%; border-radius: 50%;
+        background: rgba(255, 255, 255, 0.2); box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.9);
+        animation: apparaitre-halo 0.3s ease-out;
+      }
+      @keyframes apparaitre-halo { from { opacity: 0; } }
       .apercu { opacity: 0; transition: left 0.12s ease-out, opacity 0.15s; }
       .apercu.visible { opacity: 1; }
       .apercu.flotte { animation: flotter 1.5s ease-in-out infinite; }
@@ -455,6 +462,14 @@
           }
         }
 
+        // Signale ou l'adversaire vient de jouer, jusqu'a mon prochain coup.
+        function marquerDernier() {
+          const n = vu.moves.length;
+          const pions = $("pions").querySelectorAll(".jeton:not(.apercu)");
+          pions.forEach((pion, i) => pion.classList.toggle("dernier",
+            i === n - 1 && !vu.fete && joueurDuCoup(n - 1, vu.starter) !== place));
+        }
+
         function effacerFin() {
           $("pions").classList.remove("fini");
           $("trait").classList.remove("trace");
@@ -548,7 +563,7 @@
                   const gagne = alignement(vu.moves).ligne ? joueurDuCoup(vu.moves.length - 1, vu.starter) : 0;
                   montrerFin(gagne, true);
                   scores(true);
-                  ecrireStatut(phraseFin(gagne));
+                  annoncerFin(gagne);
                   await wait(2600);
                 }
                 await vider();
@@ -579,8 +594,11 @@
           $("note").textContent = texte || "";
           $("note").classList.toggle("alerte", Boolean(alerte));
         }
-        const phraseFin = (winner) =>
-          winner === 0 ? "Match nul, la grille est pleine" : winner === place ? "Tu as gagné !" : `${adversaire()} gagne la partie`;
+        function annoncerFin(winner) {
+          const perdu = winner !== 0 && winner !== place;
+          ecrireStatut(winner === 0 ? "Match nul, la grille est pleine" : perdu ? "Tu es une merde" : "Tu as gagné !");
+          if (perdu) noter(`${adversaire()} gagne la partie.`);
+        }
 
         function scores(animer) {
           [1, 2].forEach((n) => {
@@ -611,7 +629,7 @@
             ecrireStatut("Invite ton adversaire");
             noter("La partie commence dès son arrivée.");
           } else if (fini) {
-            ecrireStatut(phraseFin(duel.winner));
+            annoncerFin(duel.winner);
           } else {
             ecrireStatut(tour === place ? "À toi de jouer" : `Au tour de ${adversaire()}`);
             if (!garderNote && !vu.moves) noter(`Partie ${duel.round} : ${tour === place ? "tu commences" : `${adversaire()} commence`}.`);
@@ -622,6 +640,7 @@
           action.textContent = seul ? "Envoyer le lien" : "Rejouer";
           action.disabled = envoi;
           document.title = !seul && !fini && tour === place ? "● À toi de jouer" : "Puissance 4";
+          marquerDernier();
           montrerApercu();
         }
 
